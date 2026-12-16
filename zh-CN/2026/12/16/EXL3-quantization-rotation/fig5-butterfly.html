@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H128 的两级蝶形与数据布局</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .inter{display:flex; gap:30px; align-items:flex-start; flex-wrap:wrap; justify-content:center}
+  .lanes-col{display:flex; flex-direction:column; gap:10px}
+  .lanes-head{font-family:var(--sans); font-size:12px; color:var(--ink-3); letter-spacing:.03em; max-width:176px; line-height:1.6}
+  .lanes{
+    display:grid; grid-template-columns:repeat(4,22px); gap:3px; padding:10px;
+    border:1px solid var(--line); border-radius:12px; background:var(--paper);
+    align-self:flex-start;
+  }
+  .lanes .cell{
+    width:22px; height:9px; border-radius:3px; background:var(--cell);
+    transition:background .28s, opacity .28s, box-shadow .28s;
+  }
+  .lanes .cell.hl{background:var(--accent)}
+  .lanes[data-stage="1"] .cell{box-shadow:0 0 0 1px var(--accent-soft)}
+  .lanes[data-stage="1"] .cell.hl{box-shadow:0 0 0 1px var(--accent)}
+  .lanes[data-stage="2"] .cell:not(.hl){opacity:.22}
+  .lanes-foot{font-family:var(--mono); font-size:11px; color:var(--ink-3); display:flex; justify-content:space-between; padding:0 2px}
+  .panel{flex:1 1 300px; min-width:260px; display:flex; flex-direction:column; gap:16px}
+  .btns{display:flex; flex-wrap:wrap; gap:8px}
+  .stage-desc{min-height:112px}
+  .stage-desc p{font-family:var(--sans); font-size:14px; line-height:1.85; color:var(--ink-2); margin:0}
+  .stage-desc p[hidden]{display:none}
+  .stage-desc .k{color:var(--accent); font-weight:600}
+  .stats{display:flex; gap:12px}
+  .stat{flex:1; border:1px solid var(--line); border-radius:11px; padding:10px 13px; background:var(--paper)}
+  .stat .v{display:block; font-family:var(--mono); font-size:19px; font-weight:500; line-height:1.4}
+  .stat.dense .v{color:var(--amber)}
+  .stat.sparse .v{color:var(--accent)}
+  .stat .l{display:block; font-family:var(--sans); font-size:11.5px; color:var(--ink-3); line-height:1.5; margin-top:2px}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="inter">
+    <div class="lanes-col">
+      <div class="lanes-head">x 的 32 × 4 布局：行 = lane（g），列 = 寄存器（l）</div>
+      <div class="lanes" id="lanes" data-stage="0"></div>
+      <div class="lanes-foot"><span>g = 0</span><span>每行 4 个元素</span><span>g = 31</span></div>
+    </div>
+    <div class="panel">
+      <div class="btns">
+        <button class="btn on" data-stage="0">初始 x</button>
+        <button class="btn" data-stage="1">① I32 ⊗ H4</button>
+        <button class="btn" data-stage="2">② H32 ⊗ I4</button>
+      </div>
+      <div class="stage-desc">
+        <p data-d="0"><span class="k">初始。</span>128 个元素按下标 <i style="font-family:Georgia,serif">i</i> = 4<i style="font-family:Georgia,serif">g</i> + <i style="font-family:Georgia,serif">l</i> 排好：外层 <i style="font-family:Georgia,serif">g</i> 是 lane 号（32 个），内层 <i style="font-family:Georgia,serif">l</i> 是该 lane 持有的第几个寄存器（4 个）。</p>
+        <p data-d="1" hidden><span class="k">第一步。</span>每个 lane 对自己的 4 个元素做 4 点蝶形（高亮其中一条 lane 作示意）。所有 lane 做同一件事，彼此无数据交换，也不含乘法。</p>
+        <p data-d="2" hidden><span class="k">第二步。</span>固定寄存器序号 <i style="font-family:Georgia,serif">l</i>（高亮第 0 列），对 32 个 lane 做 5 级 shuffle 蝶形；4 列各做一遍。两级相乘恰好等于 H<sub>128</sub>。</p>
+      </div>
+      <div class="stats">
+        <div class="stat dense"><span class="v">16384</span><span class="l">稠密 H<sub>128</sub>：每 128 元素 128² 次乘加</span></div>
+        <div class="stat sparse"><span class="v">896</span><span class="l">分解后：128·log₂128 次加减，0 次乘法</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var grid = document.getElementById('lanes');
+  var cells = [];
+  for (var g = 0; g < 32; g++) {
+    for (var l = 0; l < 4; l++) {
+      var d = document.createElement('div');
+      d.className = 'cell';
+      d.dataset.g = g;
+      d.dataset.l = l;
+      d.title = 'i = 4·' + g + ' + ' + l + ' = ' + (4 * g + l);
+      grid.appendChild(d);
+      cells.push(d);
+    }
+  }
+  var btns = Array.prototype.slice.call(document.querySelectorAll('.btn'));
+  var descs = Array.prototype.slice.call(document.querySelectorAll('.stage-desc p'));
+
+  function setStage(s) {
+    grid.dataset.stage = s;
+    cells.forEach(function (c) {
+      var g = +c.dataset.g, l = +c.dataset.l;
+      var hl = (s === 1 && g === 0) || (s === 2 && l === 0);
+      c.classList.toggle('hl', hl);
+    });
+    btns.forEach(function (b) { b.classList.toggle('on', +b.dataset.stage === s); });
+    descs.forEach(function (p) { p.hidden = +p.dataset.d !== s; });
+  }
+
+  btns.forEach(function (b) {
+    b.addEventListener('click', function () { setStage(+b.dataset.stage); });
+  });
+  setStage(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

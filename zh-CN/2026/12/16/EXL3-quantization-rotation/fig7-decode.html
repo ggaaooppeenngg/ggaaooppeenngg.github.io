@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>trellis 解码的三步联动</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .anim-grid{display:flex; gap:24px; flex-wrap:wrap; align-items:flex-start; justify-content:center}
+  .anim-main{flex:1 1 380px; min-width:280px; display:flex; flex-direction:column; gap:12px}
+  .strip-head{display:flex; justify-content:space-between; gap:10px; font-family:var(--sans); font-size:12px; color:var(--ink-3)}
+  .bitstrip{position:relative; display:flex; gap:2px; padding:8px 9px; border:1px solid var(--line); border-radius:10px; background:var(--paper); overflow-x:auto; scrollbar-width:none}
+  .bitstrip::-webkit-scrollbar{display:none}
+  .bcell{
+    flex:0 0 auto; width:var(--cw,14px); height:24px; border-radius:3px; display:flex; align-items:center; justify-content:center;
+    font-family:var(--mono); font-size:11px; background:#f0ece3; color:var(--ink-3);
+    transition:background .12s, color .12s, box-shadow .12s;
+  }
+  .bcell.win{background:var(--accent-wash); color:var(--ink); box-shadow:inset 0 0 0 1px var(--accent-soft)}
+  .bcell.new{background:var(--accent); color:#fff}
+  .bcell.past{background:transparent; color:var(--ink-3); box-shadow:inset 0 0 0 1px var(--line)}
+  .readout{
+    font-family:var(--mono); font-size:12.5px; line-height:1.95; padding:11px 13px;
+    border:1px solid var(--line); border-radius:10px; background:var(--paper);
+    overflow-x:auto; white-space:nowrap; color:var(--ink);
+  }
+  .readout .k{color:var(--ink-3)}
+  .readout .pos{color:var(--accent); font-weight:500}
+  .readout .neg{color:var(--amber); font-weight:500}
+  .anim-ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .anim-ctrl .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  .tilewrap{display:flex; flex-direction:column; gap:8px; align-items:flex-start}
+  .tilehead{font-family:var(--sans); font-size:12px; color:var(--ink-3); line-height:1.65}
+  .tile{display:grid; grid-template-columns:repeat(16,13px); gap:2px; padding:9px; border:1px solid var(--line); border-radius:12px; background:var(--paper)}
+  .tcell{width:13px; height:13px; border-radius:3px; background:var(--cell); transition:background .15s, opacity .15s, box-shadow .15s}
+  .tcell.cur{box-shadow:0 0 0 2px #201c16}
+  .tcell.lane{box-shadow:0 0 0 1px var(--accent)}
+  .tilefoot{font-family:var(--sans); font-size:11.5px; color:var(--ink-3); line-height:1.6}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="anim-grid">
+    <div class="anim-main">
+      <div class="strip-head"><span>环形位流：768 bit（K = 3 示意），MSB 优先</span><span>16-bit 窗口</span></div>
+      <div class="bitstrip" id="bitstrip"></div>
+      <div class="readout">
+        <div><span class="k">s  </span>= <span id="roS">0x0000</span> <span class="k">（窗口内 16 bit 读作无符号整数）</span></div>
+        <div><span class="k">x  </span>= s · 0x83DCD12D mod 2³² = <span id="roX">0x00000000</span></div>
+        <div><span class="k">h  </span>= 1024 + bytesum(x) = 1024 + <span id="roB">0</span> = <span id="roH">0</span></div>
+        <div><span class="k">v  </span>= h · 0.006767 − 10.383 = <span class="pos" id="roV">+0.000</span> <span class="k">→ fp16</span></div>
+      </div>
+      <div class="anim-ctrl">
+        <button class="btn" id="btnPlay">播放</button>
+        <button class="btn" id="btnStep">单步</button>
+        <button class="btn" id="btnReset">重置</button>
+        <span class="prog" id="prog">p = 0 / 256</span>
+      </div>
+    </div>
+    <div class="tilewrap">
+      <div class="tilehead">16×16 tile：256 个 fp16 值<br>按 p 的顺序逐格点亮</div>
+      <div class="tile" id="tile"></div>
+      <div class="tilefoot">青 = 正、琥珀 = 负，深浅 ∝ |v|<br>圈出的 8 格 = 当前 lane 的 fragment</div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var K = 3, NB = 768, NSTRIP = 26;
+  var bits = new Uint8Array(NB), seed = 0x9E3779B9;
+  for (var i = 0; i < NB; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; bits[i] = (seed >>> 31) & 1; }
+  var MUL = 0x83DCD12D, C1 = 0.00676727294921875, C2 = -10.3828125;
+
+  function hex(v, n) { var s = (v >>> 0).toString(16).toUpperCase(); while (s.length < n) s = '0' + s; return s; }
+  function stateAt(p) {
+    var end = (p + 1) * K, s = 0;
+    for (var i = 0; i < 16; i++) { var idx = ((end - 16 + i) % NB + NB) % NB; s = (s * 2 + bits[idx]) >>> 0; }
+    return s;
+  }
+  function codebook(s) {
+    var x = Math.imul(s, MUL) >>> 0;
+    var b = (x & 255) + ((x >>> 8) & 255) + ((x >>> 16) & 255) + ((x >>> 24) & 255);
+    var h = 1024 + b;
+    return { x: x, b: b, h: h, v: h * C1 + C2 };
+  }
+  function cellOf(p) {
+    var t = Math.floor(p / 8), j = p % 8;
+    var r = 2 * (t % 4) + (j & 1) + 8 * ((j >> 1) & 1);
+    var c = Math.floor(t / 4) + 8 * ((j >> 2) & 1);
+    return r * 16 + c;
+  }
+
+  var strip = document.getElementById('bitstrip'), scells = [];
+  for (i = 0; i < NSTRIP; i++) { var d = document.createElement('div'); d.className = 'bcell'; strip.appendChild(d); scells.push(d); }
+  var tile = document.getElementById('tile'), tcell = [];
+  for (i = 0; i < 256; i++) { var e = document.createElement('div'); e.className = 'tcell'; tile.appendChild(e); tcell.push(e); }
+  var order = []; for (i = 0; i < 256; i++) order.push(cellOf(i));
+
+  var bstrip = document.getElementById('bitstrip');
+  function fitStrip() {
+    var avail = bstrip.parentElement.clientWidth;
+    var cw = Math.floor((avail - 20 - (NSTRIP - 1) * 2) / NSTRIP);
+    cw = Math.max(10, Math.min(14, cw));
+    bstrip.style.setProperty('--cw', cw + 'px');
+  }
+
+  var roS = document.getElementById('roS'), roX = document.getElementById('roX'), roB = document.getElementById('roB'),
+      roH = document.getElementById('roH'), roV = document.getElementById('roV'), prog = document.getElementById('prog');
+  var btnPlay = document.getElementById('btnPlay'), btnStep = document.getElementById('btnStep'), btnReset = document.getElementById('btnReset');
+  var p = 0, timer = null;
+
+  function paint() {
+    var a = ((p + 1) * K - 16 + NB * 4) % NB;
+    for (var r = -6; r < NSTRIP - 6; r++) {
+      var el = scells[r + 6], idx = (a + r + NB) % NB;
+      el.textContent = bits[idx];
+      el.className = 'bcell' + (r >= 16 - K && r < 16 ? ' new' : (r >= 0 && r < 16 ? ' win' : (r < 0 ? ' past' : '')));
+    }
+    var s = stateAt(p), cb = codebook(s);
+    roS.textContent = '0x' + hex(s, 4);
+    roX.textContent = '0x' + hex(cb.x, 8);
+    roB.textContent = cb.b;
+    roH.textContent = cb.h;
+    roV.textContent = (cb.v >= 0 ? '+' : '') + cb.v.toFixed(3);
+    roV.className = cb.v >= 0 ? 'pos' : 'neg';
+
+    var lane = Math.floor(p / 8), cur = order[p];
+    for (var q = 0; q < 256; q++) {
+      var cell = tcell[q], inLane = Math.floor(q / 8) === lane;
+      if (q <= p) {
+        var c2 = codebook(stateAt(q));
+        var alpha = 0.2 + 0.8 * Math.min(1, Math.abs(c2.v) / 2.6);
+        cell.style.background = c2.v >= 0 ? 'var(--accent)' : 'var(--amber)';
+        cell.style.opacity = alpha.toFixed(2);
+        cell.className = 'tcell' + (q === cur ? ' cur' : (inLane ? ' lane' : ''));
+      } else {
+        cell.style.background = '';
+        cell.style.opacity = '';
+        cell.className = 'tcell' + (inLane ? ' lane' : '');
+      }
+    }
+    prog.textContent = 'p = ' + p + ' / 256 · lane ' + lane;
+    if (bstrip.scrollWidth > bstrip.clientWidth + 2) bstrip.scrollLeft = Math.max(0, scells[6].offsetLeft - 6);
+  }
+
+  function tick() { p = (p >= 255) ? 0 : p + 1; paint(); }
+  function play() { if (timer) return; timer = setInterval(tick, 120); btnPlay.textContent = '暂停'; btnPlay.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } btnPlay.textContent = '播放'; btnPlay.classList.remove('on'); }
+
+  btnPlay.addEventListener('click', function () { if (timer) { stop(); } else { play(); } });
+  btnStep.addEventListener('click', function () { stop(); p = (p >= 255) ? 0 : p + 1; paint(); });
+  btnReset.addEventListener('click', function () { stop(); p = 0; paint(); });
+
+  if (window.ResizeObserver) { new ResizeObserver(function () { fitStrip(); }).observe(bstrip.parentElement); }
+  window.addEventListener('resize', fitStrip);
+  fitStrip();
+  paint();
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

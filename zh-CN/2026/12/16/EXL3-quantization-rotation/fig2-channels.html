@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分通道看误差：Δy = xE</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .anim-ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .anim-ctrl .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  .readout{
+    font-family:var(--mono); font-size:12.5px; line-height:1.95; padding:11px 13px;
+    border:1px solid var(--line); border-radius:10px; background:var(--paper);
+    overflow-x:auto; white-space:nowrap; color:var(--ink);
+  }
+  .readout .k{color:var(--ink-3)}
+  .readout .pos{color:var(--accent); font-weight:500}
+  .readout .neg{color:var(--amber); font-weight:500}
+  .dc-wrap{display:flex; flex-direction:column; gap:12px; align-items:center}
+  .dc-xhead{display:flex; gap:6px 16px; flex-wrap:wrap; justify-content:center; font-family:var(--sans); font-size:12px; color:var(--ink-3); line-height:1.6}
+  .dc-scroll{width:100%; overflow-x:auto}
+  .dc-stack{width:482px; margin:0 auto; display:flex; flex-direction:column; gap:10px}
+  .dc-matrix, .dc-bars{display:grid; grid-template-columns:64px 14px repeat(8,44px); gap:3px; justify-items:center}
+  .dc-sp{width:14px; height:1px}
+  .dc-matrix{align-items:center}
+  .dc-bars{align-items:end}
+  .dc-rc{width:62px; padding:4px 2px; border-radius:6px; background:var(--accent-wash); font-family:var(--mono); font-size:11px; color:var(--ink-2); text-align:center; white-space:nowrap}
+  .dc-hd{font-family:var(--mono); font-size:11px; color:var(--ink-3)}
+  .dc-cell{
+    width:44px; height:24px; border-radius:6px; display:flex; align-items:center; justify-content:center;
+    font-family:var(--mono); font-size:11px; background:#f0ece3; color:var(--ink-2);
+    transition:box-shadow .2s, background .2s;
+  }
+  .dc-cell.pos{background:var(--accent-wash); color:var(--accent)}
+  .dc-cell.neg{background:var(--amber-wash); color:var(--amber)}
+  .dc-cell.act{box-shadow:0 0 0 2px var(--accent)}
+  .dc-bwrap{display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:2px; height:94px; width:44px}
+  .dc-bv{font-family:var(--mono); font-size:11px; color:var(--ink-2); line-height:1.2; min-height:13px}
+  .dc-bar{width:20px; border-radius:4px 4px 0 0; height:0; background:var(--accent); transition:height .45s ease}
+  .dc-bar.neg{background:var(--amber)}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="dc-wrap">
+    <div class="dc-xhead">
+      <span>左列（青底）= 一个 token 的激活 <i style="font-family:Georgia,serif;font-style:italic">x</i>（K = 4 示意）：x₁ = 1.50，x₂ = 0.80，x₃ = 0.30，x₄ = 0.05</span>
+      <span>右侧 = 权重误差矩阵 <i style="font-family:Georgia,serif;font-style:italic">E</i>（4×8）：第 n 列 e<sub>n</sub> 是一个输出通道的权重误差（e0 … e7）</span>
+    </div>
+    <div class="dc-scroll">
+      <div class="dc-stack">
+        <div class="dc-matrix" id="dcMat"></div>
+        <div class="dc-bars" id="dcBars"></div>
+      </div>
+    </div>
+    <div class="readout" style="width:100%;max-width:540px">
+      <div id="dcLine">按「播放」或「单步」开始：逐列看每个输出通道的 x·eₙ</div>
+      <div><span class="k">累计 </span>Σ(x·eₙ)² = <span class="pos" id="dcSumOut">0.000</span>　｜　<span class="k">朴素度量 </span>Σ‖eₙ‖² = <span id="dcSumNorm">0.000</span></div>
+    </div>
+    <div class="anim-ctrl">
+      <button class="btn" id="dcPlay">播放</button>
+      <button class="btn" id="dcStep">单步</button>
+      <button class="btn" id="dcReset">重置</button>
+      <span class="prog" id="dcProg">n = – / 8</span>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var X = [1.5, 0.8, 0.3, 0.05];
+  var E = [
+    [0.4, 0.0, 0.8, 0.2, -0.3, 0.1, -0.5, 0.15],
+    [0.0, 0.0, -1.5, 0.3, 0.2, 0.0, 0.4, 0.25],
+    [0.0, 0.0, 0.0, -0.4, 0.2, 0.6, 0.0, -0.2],
+    [0.0, 1.2, 0.0, 0.1, -0.1, 0.0, 0.3, 0.5]
+  ];
+  var K = 4, N = 8;
+  var mat = document.getElementById('dcMat'), bars = document.getElementById('dcBars');
+  function dcSp() { var sp = document.createElement('div'); sp.className = 'dc-sp'; return sp; }
+  var h0 = document.createElement('div'); h0.className = 'dc-hd'; h0.textContent = '激活 x'; mat.appendChild(h0); mat.appendChild(dcSp());
+  var hdrs = [];
+  for (var n = 0; n < N; n++) { var h = document.createElement('div'); h.className = 'dc-hd'; h.textContent = 'e' + n; mat.appendChild(h); hdrs.push(h); }
+  var cells = [];
+  for (var k = 0; k < K; k++) {
+    var rc = document.createElement('div'); rc.className = 'dc-rc'; rc.textContent = 'x' + (k + 1) + '=' + X[k].toFixed(2); mat.appendChild(rc); mat.appendChild(dcSp());
+    cells.push([]);
+    for (n = 0; n < N; n++) {
+      var c = document.createElement('div'); c.className = 'dc-cell';
+      var v = E[k][n];
+      c.textContent = v === 0 ? '0' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(2);
+      if (v > 0) c.classList.add('pos'); else if (v < 0) c.classList.add('neg');
+      mat.appendChild(c); cells[k].push(c);
+    }
+  }
+  var b0 = document.createElement('div'); b0.className = 'dc-hd'; b0.textContent = 'x·eₙ'; bars.appendChild(b0); bars.appendChild(dcSp());
+  var bv = [], bar = [];
+  for (n = 0; n < N; n++) {
+    var w = document.createElement('div'); w.className = 'dc-bwrap';
+    var lab = document.createElement('div'); lab.className = 'dc-bv';
+    var b = document.createElement('div'); b.className = 'dc-bar';
+    w.appendChild(lab); w.appendChild(b); bars.appendChild(w);
+    bv.push(lab); bar.push(b);
+  }
+  var line = document.getElementById('dcLine'), sumOut = document.getElementById('dcSumOut'), sumNorm = document.getElementById('dcSumNorm'), prog = document.getElementById('dcProg');
+  var btnPlay = document.getElementById('dcPlay'), btnStep = document.getElementById('dcStep'), btnReset = document.getElementById('dcReset');
+  var idx = 0, timer = null;
+  function dot(n) { var s = 0; for (var k = 0; k < K; k++) s += X[k] * E[k][n]; return Math.abs(s) < 1e-9 ? 0 : s; }
+  function nrm(n) { var s = 0; for (var k = 0; k < K; k++) s += E[k][n] * E[k][n]; return s; }
+  function sgn(v) { return v >= 0 ? '+' : '−'; }
+
+  function paint() {
+    var act = idx > 0 ? idx - 1 : -1;
+    for (var k = 0; k < K; k++) for (var n = 0; n < N; n++) cells[k][n].classList.toggle('act', n === act);
+    for (n = 0; n < N; n++) {
+      if (n < idx) {
+        var d = dot(n), h = Math.max(2, Math.min(64, Math.abs(d) * 106.7));
+        bar[n].style.height = h + 'px';
+        bar[n].classList.toggle('neg', d < 0);
+        bv[n].textContent = sgn(d) + Math.abs(d).toFixed(2);
+      } else {
+        bar[n].style.height = '0px'; bar[n].classList.remove('neg'); bv[n].textContent = '';
+      }
+    }
+    var so = 0, sn = 0;
+    for (n = 0; n < idx; n++) { var dd = dot(n); so += dd * dd; sn += nrm(n); }
+    sumOut.textContent = so.toFixed(3);
+    sumNorm.textContent = sn.toFixed(3);
+    if (idx === 0) {
+      line.innerHTML = '按「播放」或「单步」开始：逐列看每个输出通道的 x·eₙ';
+      prog.textContent = 'n = – / 8';
+    } else if (idx < N) {
+      var j = idx - 1, d0 = dot(j);
+      line.innerHTML = 'n = ' + j + '　x·e' + j + ' = ' + sgn(d0) + Math.abs(d0).toFixed(3) + '　→　(x·e' + j + ')² = ' + (d0 * d0).toFixed(3) + '　｜　‖e' + j + '‖² = ' + nrm(j).toFixed(3);
+      prog.textContent = 'n = ' + j + ' / 8';
+    } else {
+      line.innerHTML = '8 个通道扫完：‖eₙ‖² 最大的 e₁、e₂ 几乎没有贡献';
+      prog.textContent = 'n = 8 / 8 · 完成';
+    }
+  }
+  function stepFn() { if (idx < N) idx++; paint(); if (idx >= N) stop(); }
+  function play() { if (timer) return; if (idx >= N) { idx = 0; paint(); } timer = setInterval(stepFn, 850); btnPlay.textContent = '暂停'; btnPlay.classList.add('on'); }
+  function stop() { if (!timer) return; clearInterval(timer); timer = null; btnPlay.textContent = '播放'; btnPlay.classList.remove('on'); }
+  btnPlay.addEventListener('click', function () { if (timer) stop(); else play(); });
+  btnStep.addEventListener('click', function () { stop(); stepFn(); });
+  btnReset.addEventListener('click', function () { stop(); idx = 0; paint(); });
+  paint();
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

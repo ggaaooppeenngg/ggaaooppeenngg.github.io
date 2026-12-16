@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EXL3 量化流水线的五步动画</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .anim-ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}
+  .anim-ctrl .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  .qrail{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px}
+  .qstep{font-family:var(--sans); font-size:12.5px; padding:6px 11px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.2s}
+  .qstep:hover{border-color:var(--accent); color:var(--accent)}
+  .qstep .qn{width:18px; height:18px; border-radius:50%; background:#eee9df; color:var(--ink-2); font-family:var(--mono); font-size:11px; display:flex; align-items:center; justify-content:center}
+  .qstep.on{border-color:var(--accent); color:var(--accent)}
+  .qstep.on .qn{background:var(--accent); color:#fff}
+  .qpanes{min-height:196px; padding:18px 14px; border:1px solid var(--line); border-radius:14px; background:var(--paper)}
+  .qpane[hidden]{display:none}
+  .qpane{display:flex; gap:14px; align-items:center; justify-content:center; flex-wrap:wrap; min-height:160px}
+  .qcol{display:flex; flex-direction:column; align-items:center; gap:8px}
+  .qgrid{display:grid; grid-template-columns:repeat(6,20px); gap:3px}
+  .qc{width:20px; height:20px; border-radius:4px; background:var(--cell)}
+  .qc.sm{width:14px; height:14px; border-radius:3px}
+  .qc.on{background:var(--accent); animation:qpop .45s both}
+  .qc.mid{background:var(--accent); opacity:.55; animation:qpop .45s both}
+  .qc.soft{background:var(--accent-wash); box-shadow:inset 0 0 0 1px var(--accent-soft); animation:qpop .45s both}
+  .qc.amber{background:var(--amber); animation:qpop .45s both}
+  .qc.ring{box-shadow:inset 0 0 0 1px var(--accent); animation:qpop .45s both}
+  .qcap{font-family:var(--sans); font-size:12px; color:var(--ink-3); text-align:center; line-height:1.65}
+  .qarr{font-size:16px; color:var(--ink-3)}
+  .qchip{padding:5px 9px; border-radius:8px; background:#f0ece3; color:var(--ink); font-family:var(--mono); font-size:11.5px; line-height:1.4}
+  .qchip.big{padding:7px 11px}
+  .qchips{display:flex; gap:6px; flex-wrap:wrap; justify-content:center}
+  .qblk{font-family:var(--mono); font-size:12px; padding:7px 12px; border-radius:8px; background:#f0ece3; color:var(--ink-2); animation:qactive 2.4s infinite}
+  .qnote{font-family:var(--sans); font-size:12px; color:var(--ink-3); line-height:1.7; text-align:center; max-width:560px}
+  @keyframes qpop{from{opacity:0; transform:scale(.55)} to{opacity:1; transform:none}}
+  @keyframes qactive{0%,24%{background:var(--accent); color:#fff} 26%,100%{background:#f0ece3; color:var(--ink-2)}}
+  @keyframes qdraw{0%{stroke-dashoffset:1} 72%,100%{stroke-dashoffset:0}}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="qrail" id="qrail">
+    <button class="qstep" data-s="0"><span class="qn">1</span>校准 H</button>
+    <button class="qstep" data-s="1"><span class="qn">2</span>阻尼 + 旋转</button>
+    <button class="qstep" data-s="2"><span class="qn">3</span>块 LDL</button>
+    <button class="qstep" data-s="3"><span class="qn">4</span>LDLQ + Viterbi</button>
+    <button class="qstep" data-s="4"><span class="qn">5</span>打包</button>
+  </div>
+  <div class="qpanes">
+    <div class="qpane" data-p="0" hidden>
+      <div class="qcol">
+        <div class="qchips">
+          <span class="qchip" style="animation:qpop .4s .05s both">token 1 → Linear</span>
+          <span class="qchip" style="animation:qpop .4s .25s both">token 2 → Linear</span>
+          <span class="qchip" style="animation:qpop .4s .45s both">…</span>
+        </div>
+        <div class="qcap">校准语料：默认 250 行 × 2048 token<br>每个 Linear 抓输入 x（一次前向）</div>
+      </div>
+      <div class="qarr">→</div>
+      <div class="qcol">
+        <div class="qgrid" id="qg0"></div>
+        <div class="qcap">H = Σ xᵀx，除以 count<br>只存上三角（64×64 分块）</div>
+      </div>
+    </div>
+    <div class="qpane" data-p="1" hidden>
+      <div class="qcol"><div class="qgrid" id="qg1a"></div>
+        <div class="qcap">① 阻尼：H += σ·mean(diag)·I<br><span style="color:var(--amber)">σ = 0.025</span>，只抬对角线</div></div>
+      <div class="qarr">→</div>
+      <div class="qcol"><div class="qgrid" id="qg1b"></div>
+        <div class="qcap">② 随机符号 S + 128 块 H<br>H′ = H₁₂₈ (S H S) H₁₂₈，与权重同一组基</div></div>
+    </div>
+    <div class="qpane" data-p="2" hidden>
+      <div class="qcol"><div class="qgrid" id="qg2a"></div><div class="qcap">L：严格块下三角<br>误差的传播系数</div></div>
+      <div class="qarr">·</div>
+      <div class="qcol"><div class="qgrid" id="qg2b"></div><div class="qcap">D：块对角 16×16<br>块内残余的定价</div></div>
+      <div class="qarr">·</div>
+      <div class="qcol"><div class="qgrid" id="qg2c"></div><div class="qcap">Lᵀ<br>H′ = L D Lᵀ</div></div>
+    </div>
+    <div class="qpane" data-p="3" hidden>
+      <div style="width:100%; display:flex; flex-direction:column; gap:12px; align-items:center">
+        <div class="qchips">
+          <span class="qblk" style="animation-delay:0s">块 0</span>
+          <span class="qblk" style="animation-delay:.6s">块 1</span>
+          <span class="qblk" style="animation-delay:1.2s">块 2</span>
+          <span class="qblk" style="animation-delay:1.8s">块 3</span>
+        </div>
+        <div class="qnote">轮到某一块：把已量化块的误差经 L 投影后平移进它的目标，再把这个 16×16 tile 交给 Viterbi 求最优路径，误差继续向后传</div>
+        <svg width="330" height="92" viewBox="0 0 330 92" aria-hidden="true" style="max-width:100%">
+          <g fill="#8b8278" opacity=".45">
+            <circle cx="30" cy="18" r="2.2"/><circle cx="75" cy="18" r="2.2"/><circle cx="120" cy="18" r="2.2"/><circle cx="165" cy="18" r="2.2"/><circle cx="210" cy="18" r="2.2"/><circle cx="255" cy="18" r="2.2"/><circle cx="300" cy="18" r="2.2"/>
+            <circle cx="30" cy="48" r="2.2"/><circle cx="75" cy="48" r="2.2"/><circle cx="120" cy="48" r="2.2"/><circle cx="165" cy="48" r="2.2"/><circle cx="210" cy="48" r="2.2"/><circle cx="255" cy="48" r="2.2"/><circle cx="300" cy="48" r="2.2"/>
+            <circle cx="30" cy="78" r="2.2"/><circle cx="75" cy="78" r="2.2"/><circle cx="120" cy="78" r="2.2"/><circle cx="165" cy="78" r="2.2"/><circle cx="210" cy="78" r="2.2"/><circle cx="255" cy="78" r="2.2"/><circle cx="300" cy="78" r="2.2"/>
+          </g>
+          <path d="M30 18 L75 48 L120 18 L165 78 L210 48 L255 78 L300 18" fill="none" stroke="#0e6b63" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" pathLength="1" style="stroke-dasharray:1; stroke-dashoffset:1; animation:qdraw 1.9s .2s linear infinite both"/>
+        </svg>
+        <div class="qcap">玩具 trellis：点 = 状态，折线 = Viterbi 选出的路径（真实：65536 状态、256 步闭合）</div>
+      </div>
+    </div>
+    <div class="qpane" data-p="4" hidden>
+      <div class="qcol"><div class="qgrid" id="qg4" style="grid-template-columns:repeat(10,14px)"></div>
+        <div class="qcap">256 个重建值 → 索引位流<br>逐格填进 16×16 tile</div></div>
+      <div class="qarr">→</div>
+      <div class="qcol" style="align-items:flex-start; gap:8px">
+        <span class="qchip big" style="animation:qpop .45s .5s both">trellis　int16 [K/16, N/16, 16K]</span>
+        <span class="qchip big" style="animation:qpop .45s .8s both">suh / svh　fp16（符号 + 缩放 + 全局 g）</span>
+        <span class="qchip big" style="animation:qpop .45s 1.1s both">marker　mul1（0 字节）</span>
+        <span class="qchip big" style="animation:qpop .45s 1.4s both">可选 bias　fp16</span>
+      </div>
+    </div>
+  </div>
+  <div class="anim-ctrl">
+    <button class="btn" id="qPlay">播放</button>
+    <button class="btn" id="qPrev">上一步</button>
+    <button class="btn" id="qNext">下一步</button>
+    <span class="prog" id="qprog">第 1 / 5 步</span>
+  </div>
+</div>
+<script>
+(function () {
+  function mk(id, clsFn, delayFn) {
+    var host = document.getElementById(id); if (!host) return;
+    for (var i = 0; i < 6; i++) for (var j = 0; j < 6; j++) {
+      var d = document.createElement('div'); d.className = 'qc ' + clsFn(i, j);
+      var dl = delayFn(i, j); if (dl) d.style.animationDelay = dl.toFixed(3) + 's';
+      host.appendChild(d);
+    }
+  }
+  mk('qg0', function (i, j) { return j >= i ? 'soft' : ''; }, function (i, j) { return 0.04 * (i * 6 + j) + 0.05; });
+  mk('qg1a', function (i, j) { return i === j ? 'amber' : 'soft'; }, function (i, j) { return i === j ? 0.7 + 0.15 * i : 0.05 * (i + j); });
+  mk('qg1b', function () { return 'soft'; }, function (i, j) { return 0.05 * ((i * 7 + j * 3) % 13) + 0.15; });
+  mk('qg2a', function (i, j) { return i > j ? 'mid' : (i === j ? 'ring' : ''); }, function (i, j) { return 0.05 * (i * 6 + j) + 0.1; });
+  mk('qg2b', function (i, j) { return i === j ? 'on' : ''; }, function (i, j) { return i === j ? 0.2 + 0.2 * i : 0; });
+  mk('qg2c', function (i, j) { return i < j ? 'soft' : (i === j ? 'ring' : ''); }, function (i, j) { return 0.05 * (i + j * 6) + 0.25; });
+  var g4 = document.getElementById('qg4');
+  if (g4) {
+    for (var k = 0; k < 100; k++) {
+      var c = document.createElement('div');
+      c.className = 'qc sm ' + ((k * 7 + 3) % 11 < 6 ? 'on' : 'soft');
+      c.style.animationDelay = (0.05 + 0.011 * k).toFixed(3) + 's';
+      g4.appendChild(c);
+    }
+  }
+  var rail = document.getElementById('qrail');
+  var steps = [].slice.call(rail.querySelectorAll('.qstep'));
+  var panes = [].slice.call(document.querySelectorAll('.qpane'));
+  var btnPlay = document.getElementById('qPlay'), btnPrev = document.getElementById('qPrev'), btnNext = document.getElementById('qNext'), qprog = document.getElementById('qprog');
+  var cur = 0, timer = null;
+  function show(i) {
+    cur = (i + panes.length) % panes.length;
+    panes.forEach(function (p, k) { p.hidden = k !== cur; });
+    steps.forEach(function (s, k) { s.classList.toggle('on', k === cur); });
+    qprog.textContent = '第 ' + (cur + 1) + ' / ' + panes.length + ' 步';
+  }
+  function play() { if (timer) return; timer = setInterval(function () { show(cur + 1); }, 3400); btnPlay.textContent = '暂停'; btnPlay.classList.add('on'); }
+  function stop() { if (!timer) return; clearInterval(timer); timer = null; btnPlay.textContent = '播放'; btnPlay.classList.remove('on'); }
+  steps.forEach(function (s) { s.addEventListener('click', function () { stop(); show(+s.dataset.s); }); });
+  btnPrev.addEventListener('click', function () { stop(); show(cur - 1); });
+  btnNext.addEventListener('click', function () { stop(); show(cur + 1); });
+  btnPlay.addEventListener('click', function () { if (timer) stop(); else play(); });
+  show(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bitshift trellis：状态就是一个 16-bit 滑窗</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .anim-ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .anim-ctrl .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  .striprow{display:flex; gap:16px; align-items:center; flex-wrap:wrap; justify-content:center}
+  .stripcol{flex:1 1 320px; min-width:280px; display:flex; flex-direction:column; gap:8px}
+  .strip-head{display:flex; justify-content:space-between; gap:10px; font-family:var(--sans); font-size:12px; color:var(--ink-3)}
+  .stripwrap{position:relative; align-self:stretch; max-width:100%}
+  .sstrip{position:relative; display:flex; gap:2px; padding:8px 9px; border:1px solid var(--line); border-radius:10px; background:var(--paper); overflow-x:auto; scrollbar-width:none; max-width:100%}
+  .sstrip::-webkit-scrollbar{display:none}
+  .scell{
+    flex:0 0 auto; width:var(--cw,17px); height:26px; border-radius:3px; display:flex; align-items:center; justify-content:center;
+    font-family:var(--mono); font-size:11px; background:#f0ece3; color:var(--ink-3);
+    transition:background .12s, color .12s, box-shadow .12s;
+  }
+  .scell.win{background:var(--accent-wash); color:var(--ink); box-shadow:inset 0 0 0 1px var(--accent-soft)}
+  .scell.new{background:var(--accent); color:#fff}
+  .scell.past{background:transparent; color:var(--ink-3); box-shadow:inset 0 0 0 1px var(--line)}
+  .winbracket{position:absolute; left:0; top:6px; width:0; height:32px; border:2px solid var(--accent); border-radius:7px; pointer-events:none}
+  .ringcol{display:flex; flex-direction:column; align-items:center; gap:4px; flex:0 0 auto}
+  .ringlab{font-family:var(--sans); font-size:11.5px; color:var(--ink-3); white-space:nowrap}
+  .wrows{display:flex; flex-direction:column; gap:8px; margin-top:18px; overflow-x:auto}
+  .wrow{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .wlab{flex:0 0 46px; font-family:var(--mono); font-size:12px; color:var(--ink-3)}
+  .wcells{display:flex; gap:2px}
+  .wcell{
+    width:17px; height:22px; border-radius:4px; display:flex; align-items:center; justify-content:center;
+    font-family:var(--mono); font-size:11px; background:#f0ece3; color:var(--ink);
+  }
+  .wcell.out{background:transparent; color:var(--amber); box-shadow:inset 0 0 0 1px var(--amber)}
+  .wcell.new{background:var(--accent); color:#fff}
+  .wnote{font-family:var(--sans); font-size:11.5px; color:var(--ink-3); line-height:1.5}
+  .readout{
+    font-family:var(--mono); font-size:12.5px; line-height:1.95; padding:11px 13px;
+    border:1px solid var(--line); border-radius:10px; background:var(--paper);
+    overflow-x:auto; white-space:nowrap; color:var(--ink);
+  }
+  .readout .k{color:var(--ink-3)}
+  .readout .pos{color:var(--accent); font-weight:500}
+  .readout .neg{color:var(--amber); font-weight:500}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="striprow">
+    <div class="stripcol">
+      <div class="strip-head"><span>环形位流：768 bit（K = 3 示意），每步右移 3 bit</span><span>框内 = 16 bit 状态 s<sub>p</sub></span></div>
+      <div class="stripwrap">
+        <div class="sstrip" id="tstrip"><div class="winbracket" id="winbracket"></div></div>
+      </div>
+    </div>
+    <div class="ringcol">
+      <svg width="104" height="104" viewBox="0 0 104 104" aria-hidden="true">
+        <circle cx="52" cy="52" r="26" fill="#ffffff" stroke="#e3dcd0" stroke-width="1"/>
+        <text x="52" y="50" text-anchor="middle" style="font-family:ui-monospace,Consolas,monospace;font-size:11px" fill="#57504a">768 bit</text>
+        <text x="52" y="64" text-anchor="middle" style="font-family:system-ui,sans-serif;font-size:11px" fill="#8b8278">环形</text>
+        <circle cx="52" cy="52" r="34" fill="none" stroke="#8b8278" stroke-width="10" stroke-dasharray="2.4 2.4" opacity=".5"/>
+        <circle cx="52" cy="52" r="28.5" fill="none" stroke="#e3dcd0" stroke-width="1"/>
+        <circle cx="52" cy="52" r="39.5" fill="none" stroke="#e3dcd0" stroke-width="1"/>
+        <path id="wedge" d="" fill="none" stroke="#0e6b63" stroke-width="10"/>
+        <line x1="52" y1="3" x2="52" y2="12" stroke="#b0601a" stroke-width="2.4" stroke-linecap="round"/>
+        <text x="60" y="11" style="font-family:system-ui,sans-serif;font-size:11px" fill="#b0601a">接缝</text>
+      </svg>
+      <div class="ringlab">环上 = 位流（短刻 = 每一位）<br>环内 = 标注 · 刻痕在环外</div>
+    </div>
+  </div>
+  <div class="wrows">
+    <div class="wrow"><span class="wlab">s<sub>p</sub></span><div class="wcells" id="rowA"></div><span class="wnote">最左 3 位 = 下一步滑出</span></div>
+    <div class="wrow"><span class="wlab">s<sub>p+1</sub></span><div class="wcells" id="rowB" style="margin-left:57px"></div><span class="wnote">右移 3 格，低 3 位补新 bit；重叠的 13 位上下对齐</span></div>
+  </div>
+  <div class="readout" style="margin-top:14px">
+    <div><span class="k">s<sub>p</sub> → s<sub>p+1</sub>  </span>= <span id="roHex">0x0000  →  0x0000</span></div>
+    <div><span class="k">新进 3 bit      </span>= <span class="pos" id="roNew">000</span> <span class="k">（(s<sub>p</sub> ≪ 3) 的低 3 位由它补上，&amp; 0xFFFF 丢弃高 3 位）</span></div>
+  </div>
+  <div class="anim-ctrl" style="margin-top:12px">
+    <button class="btn" id="wPlay">播放</button>
+    <button class="btn" id="wStep">单步</button>
+    <button class="btn" id="wReset">重置</button>
+    <span class="prog" id="wprog">p = 0 → 1 / 256</span>
+  </div>
+</div>
+<script>
+(function () {
+  var K = 3, NB = 768, NS = 24;
+  var bits = new Uint8Array(NB), seed = 0x9E3779B9;
+  for (var i = 0; i < NB; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; bits[i] = (seed >>> 31) & 1; }
+  function stateAt(p) { var end = (p + 1) * K, s = 0; for (var i = 0; i < 16; i++) { s = (s * 2 + bits[((end - 16 + i) % NB + NB) % NB]) >>> 0; } return s; }
+  function hex4(v) { var s = (v >>> 0).toString(16).toUpperCase(); while (s.length < 4) s = '0' + s; return '0x' + s; }
+
+  var strip = document.getElementById('tstrip'), scells = [];
+  for (i = 0; i < NS; i++) { var d = document.createElement('div'); d.className = 'scell'; strip.appendChild(d); scells.push(d); }
+  var rowA = document.getElementById('rowA'), rowB = document.getElementById('rowB'), aCells = [], bCells = [];
+  for (i = 0; i < 16; i++) {
+    var e1 = document.createElement('div'); e1.className = 'wcell'; rowA.appendChild(e1); aCells.push(e1);
+    var e2 = document.createElement('div'); e2.className = 'wcell'; rowB.appendChild(e2); bCells.push(e2);
+  }
+
+  var stripEl = document.getElementById('tstrip'), bracket = document.getElementById('winbracket');
+  function placeBracket() {
+    var wr = stripEl.getBoundingClientRect(), r0 = scells[4].getBoundingClientRect(), r15 = scells[19].getBoundingClientRect();
+    bracket.style.left = (r0.left - wr.left - stripEl.clientLeft + stripEl.scrollLeft - 3) + 'px';
+    bracket.style.top = (r0.top - wr.top - stripEl.clientTop + stripEl.scrollTop - 3) + 'px';
+    bracket.style.width = (r15.right - r0.left + 6) + 'px';
+    bracket.style.height = (r0.height + 6) + 'px';
+  }
+  function fitStrip() {
+    var avail = stripEl.parentElement.clientWidth;
+    if (!avail) return;
+    var cw = Math.floor((avail - 20 - (NS - 1) * 2) / NS);
+    cw = Math.max(10, Math.min(17, cw));
+    stripEl.style.setProperty('--cw', cw + 'px');
+    placeBracket();
+  }
+
+  var wedge = document.getElementById('wedge'), roHex = document.getElementById('roHex'), roNew = document.getElementById('roNew'), prog = document.getElementById('wprog');
+  var btnPlay = document.getElementById('wPlay'), btnStep = document.getElementById('wStep'), btnReset = document.getElementById('wReset');
+  var p = 0, timer = null;
+
+  function arcD(a0, a1) {
+    var r = 34, cx = 52, cy = 52, d0 = a0 * Math.PI / 180, d1 = a1 * Math.PI / 180;
+    return 'M' + (cx + r * Math.cos(d0)).toFixed(2) + ' ' + (cy + r * Math.sin(d0)).toFixed(2) +
+           ' A' + r + ' ' + r + ' 0 0 1 ' + (cx + r * Math.cos(d1)).toFixed(2) + ' ' + (cy + r * Math.sin(d1)).toFixed(2);
+  }
+
+  function paint() {
+    var a = ((p + 1) * K - 16 + NB * 4) % NB, r, idx;
+    for (r = -4; r < NS - 4; r++) {
+      idx = (a + r + NB) % NB;
+      var el = scells[r + 4];
+      el.textContent = bits[idx];
+      el.className = 'scell' + ((r >= 0 && r < 16) ? ' win' : (r < 0 ? ' past' : ''));
+    }
+    var s0 = stateAt(p), s1 = stateAt((p + 1) % 256);
+    for (i = 0; i < 16; i++) {
+      aCells[i].textContent = (s0 >>> (15 - i)) & 1;
+      aCells[i].className = 'wcell' + (i < K ? ' out' : '');
+      bCells[i].textContent = (s1 >>> (15 - i)) & 1;
+      bCells[i].className = 'wcell' + (i >= 16 - K ? ' new' : '');
+    }
+    roHex.textContent = hex4(s0) + '  →  ' + hex4(s1);
+    roNew.textContent = (s1 & 7).toString(2).padStart(3, '0');
+    var ang0 = -90 + (a / NB) * 360, ang1 = -90 + ((a + 16) / NB) * 360;
+    wedge.setAttribute('d', arcD(ang0, ang1));
+    var wrap = (a + 16 > NB) ? ' · 窗口跨接缝（tail-biting）' : '';
+    prog.textContent = 'p = ' + p + ' → ' + ((p + 1) % 256) + ' / 256 · 窗口起于位 ' + a + wrap;
+    if (stripEl.scrollWidth > stripEl.clientWidth + 2) stripEl.scrollLeft = Math.max(0, scells[4].offsetLeft - 6);
+    placeBracket();
+  }
+
+  function tick() { p = (p >= 255) ? 0 : p + 1; paint(); }
+  function play() { if (timer) return; timer = setInterval(tick, 450); btnPlay.textContent = '暂停'; btnPlay.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } btnPlay.textContent = '播放'; btnPlay.classList.remove('on'); }
+
+  btnPlay.addEventListener('click', function () { if (timer) { stop(); } else { play(); } });
+  btnStep.addEventListener('click', function () { stop(); p = (p >= 255) ? 0 : p + 1; paint(); });
+  btnReset.addEventListener('click', function () { stop(); p = 0; paint(); });
+
+  if (window.ResizeObserver) { new ResizeObserver(function () { fitStrip(); }).observe(stripEl.parentElement); }
+  window.addEventListener('resize', fitStrip);
+  window.addEventListener('load', function () { fitStrip(); paint(); });
+  fitStrip();
+  paint();
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

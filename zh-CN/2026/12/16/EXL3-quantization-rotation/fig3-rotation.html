@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>旋转在二维里做什么</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.22);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .btn{
+    font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer;
+    border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s;
+  }
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .readout{
+    font-family:var(--mono); font-size:12.5px; line-height:1.95; padding:11px 13px;
+    border:1px solid var(--line); border-radius:10px; background:var(--paper);
+    overflow-x:auto; white-space:nowrap; color:var(--ink);
+  }
+  .rv-wrap{display:flex; flex-direction:column; gap:12px; align-items:center}
+  .rv-head{display:flex; gap:8px 14px; flex-wrap:wrap; justify-content:center; align-items:center; font-family:var(--sans); font-size:12px; color:var(--ink-3); line-height:1.6; text-align:center}
+  .rv-leg{display:inline-flex; align-items:center; gap:5px}
+  .rv-sw{display:inline-block; width:10px; height:10px; border-radius:50%}
+  .rv-sw.pos{background:var(--accent)} .rv-sw.neg{background:var(--amber)}
+  .rv-stage{width:100%; max-width:520px; margin:0 auto}
+  .rv-stage svg{display:block; width:100%; height:auto}
+  .rv-slider{display:flex; align-items:center; gap:10px; flex-wrap:wrap; justify-content:center; width:100%; max-width:520px; font-family:var(--sans); font-size:12px; color:var(--ink-2)}
+  .rv-sl{white-space:nowrap}
+  .rv-slider input[type=range]{flex:1 1 160px; min-width:140px; accent-color:var(--accent)}
+  .rv-deg{font-family:var(--mono); font-size:12px; min-width:36px; text-align:right}
+  .rv-meter{width:100%; max-width:560px; height:8px; border-radius:999px; background:#ece7dd; overflow:hidden}
+  .rv-mfill{height:100%; width:100%; border-radius:999px; background:var(--accent); transition:width .12s linear}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="rv-wrap">
+    <div class="rv-head">
+      <span class="rv-leg"><span class="rv-sw pos"></span>一般向量</span>
+      <span class="rv-leg"><span class="rv-sw neg"></span>含离群值的 a₁</span>
+      <span>拖动 θ 整体旋转：形状（内积、长度、夹角）不变，坐标量程变化</span>
+    </div>
+    <div class="rv-stage">
+      <svg id="rvSvg" viewBox="0 0 420 336" width="100%" role="img" aria-label="五个二维向量随旋转角整体转动">
+        <g id="rvGrid" stroke="#e3dcd0" stroke-width="1"></g>
+        <polygon id="rvPoly" points="" fill="rgba(14,107,99,.085)" stroke="rgba(14,107,99,.22)" stroke-width="1.5"/>
+        <g stroke="#8b8278" stroke-width="1.5" fill="none">
+          <line x1="66" y1="168" x2="352" y2="168"/>
+          <polygon points="352,164 360,168 352,172" fill="#8b8278" stroke="none"/>
+          <line x1="210" y1="318" x2="210" y2="32"/>
+          <polygon points="206,32 210,24 214,32" fill="#8b8278" stroke="none"/>
+        </g>
+        <g id="rvTicks" style="font-family:ui-monospace,Consolas,monospace;font-size:12px" fill="#8b8278"></g>
+        <g id="rvVec"></g>
+        <g id="rvLab" style="font-family:ui-monospace,Consolas,monospace;font-size:13px"></g>
+      </svg>
+    </div>
+    <div class="rv-slider">
+      <span class="rv-sl">旋转角 θ</span>
+      <input type="range" id="rvAng" min="0" max="90" step="1" value="0" aria-label="旋转角">
+      <span class="rv-deg" id="rvDeg">0°</span>
+      <button class="btn" id="rvB0">0°</button>
+      <button class="btn" id="rvB45">45°</button>
+    </div>
+    <div class="readout" style="width:100%;max-width:560px">
+      <div id="rvLine">θ = 0°　｜　max|坐标| = 2.600　｜　相对初始 2.600 下降 0%</div>
+      <div>不变量（任意 θ）：a₁·a₂ = 1.515　｜　|a₁| = 2.602　｜　|a₂ − a₅| = 1.720</div>
+    </div>
+    <div class="rv-meter" aria-hidden="true"><div class="rv-mfill" id="rvMeter"></div></div>
+  </div>
+</div>
+<script>
+(function () {
+  var A = [[2.6, 0.1], [0.55, 0.85], [-0.75, 0.45], [0.25, -0.65], [-0.45, -0.55]];
+  var NAMES = ['a₁', 'a₂', 'a₃', 'a₄', 'a₅'];
+  var CX = 210, CY = 168, S = 46, ORDER = [0, 1, 2, 4, 3];
+  var NS = 'http://www.w3.org/2000/svg';
+  function mk(tag, attrs, host) { var e = document.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); host.appendChild(e); return e; }
+  var grid = document.getElementById('rvGrid'), ticks = document.getElementById('rvTicks');
+  for (var k = -2; k <= 2; k++) {
+    mk('line', { x1: CX + k * S, y1: CY - 2.45 * S, x2: CX + k * S, y2: CY + 2.45 * S }, grid);
+    mk('line', { x1: CX - 2.45 * S, y1: CY + k * S, x2: CX + 2.45 * S, y2: CY + k * S }, grid);
+  }
+  [-2, -1, 1, 2].forEach(function (k) {
+    var tx = mk('text', { x: CX + k * S, y: CY + 18, 'text-anchor': 'middle' }, ticks); tx.textContent = String(k).replace('-', '−');
+    var ty = mk('text', { x: CX - 10, y: CY - k * S + 4, 'text-anchor': 'end' }, ticks); ty.textContent = String(k).replace('-', '−');
+  });
+  var vec = document.getElementById('rvVec'), lab = document.getElementById('rvLab');
+  var lines = [], dots = [], labs = [];
+  A.forEach(function (p, i) {
+    var col = i === 0 ? '#b0601a' : '#0e6b63';
+    lines.push(mk('line', { x1: CX, y1: CY, x2: CX, y2: CY, stroke: col, 'stroke-width': i === 0 ? 3 : 2, 'stroke-linecap': 'round' }, vec));
+    dots.push(mk('circle', { cx: CX, cy: CY, r: i === 0 ? 5 : 4, fill: '#ffffff', stroke: col, 'stroke-width': 2 }, vec));
+    var t = mk('text', { x: 0, y: 0, fill: i === 0 ? '#b0601a' : '#201c16' }, lab);
+    t.textContent = NAMES[i]; labs.push(t);
+  });
+  var poly = document.getElementById('rvPoly'), slider = document.getElementById('rvAng'), degEl = document.getElementById('rvDeg');
+  var lineEl = document.getElementById('rvLine'), meter = document.getElementById('rvMeter');
+  var btn0 = document.getElementById('rvB0'), btn45 = document.getElementById('rvB45');
+  var init = 0;
+  A.forEach(function (p) { init = Math.max(init, Math.abs(p[0]), Math.abs(p[1])); });
+
+  function paint(deg) {
+    var r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r), mx = 0, X = [], Y = [];
+    A.forEach(function (p, i) {
+      var rx = p[0] * c - p[1] * s, ry = p[0] * s + p[1] * c;
+      mx = Math.max(mx, Math.abs(rx), Math.abs(ry));
+      var tx = CX + rx * S, ty = CY - ry * S;
+      lines[i].setAttribute('x2', tx.toFixed(1)); lines[i].setAttribute('y2', ty.toFixed(1));
+      dots[i].setAttribute('cx', tx.toFixed(1)); dots[i].setAttribute('cy', ty.toFixed(1));
+      var dx = tx - CX, dy = ty - CY, L = Math.hypot(dx, dy) || 1;
+      labs[i].setAttribute('x', (tx + dx / L * 18).toFixed(1));
+      labs[i].setAttribute('y', (ty + dy / L * 18 + 4).toFixed(1));
+      labs[i].setAttribute('text-anchor', dx >= 0 ? 'start' : 'end');
+      X.push(tx); Y.push(ty);
+    });
+    var pts = [];
+    ORDER.forEach(function (i) { pts.push(X[i].toFixed(1) + ',' + Y[i].toFixed(1)); });
+    poly.setAttribute('points', pts.join(' '));
+    degEl.textContent = deg + '°';
+    lineEl.innerHTML = 'θ = ' + deg + '°　｜　max|坐标| = ' + mx.toFixed(3) + '　｜　相对初始 2.600 下降 ' + ((1 - mx / init) * 100).toFixed(0) + '%';
+    meter.style.width = (mx / init * 100).toFixed(1) + '%';
+    btn0.classList.toggle('on', deg === 0); btn45.classList.toggle('on', deg === 45);
+  }
+  slider.addEventListener('input', function () { paint(+slider.value); });
+  btn0.addEventListener('click', function () { slider.value = 0; paint(0); });
+  btn45.addEventListener('click', function () { slider.value = 45; paint(45); });
+  paint(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
