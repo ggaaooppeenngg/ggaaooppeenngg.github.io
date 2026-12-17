@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222"><meta name="generator" content="Hexo 7.3.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+  <meta name="google-site-verification" content="_85tctgPWrqH2EPVuuD5IT6KE-tW8nH0hTISJDMnShg">
+  <meta name="baidu-site-verification" content="bb16c5b1fd3302c18e0015bef11eea42">
+
+<link rel="stylesheet" href="/css/main.css">
+
+
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha256-dABdfBfUoC8vJUBOwGVdm8L9qlMWaHTIfXt+7GnZCIo=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.css" integrity="sha256-gkQVf8UKZgQ0HyuxL/VnacadJ+D2Kox2TCEBuNQg5+w=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="前两篇分别讲了两件事：一个权重怎样用 trellis 码本解码并做 Hadamard 旋转，以及 token 怎样被路由、排序、送进专家。这一篇进入内核本身：在 4× RTX PRO 6000D（156 SM，sm_120a）上服务 DeepSeek-V4.1-Flash 时，MoE 的 decode 内核怎样从 401.3 µs 降到 251.5 µs。原则只有一条：先量出上限，再动手；量不出收">
+<meta property="og:type" content="article">
+<meta property="og:title" content="量化之后，每一微秒从哪里省：EXL3 低比特量化（三）">
+<meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/index.html">
+<meta property="og:site_name" content="ggaaooppeenngg">
+<meta property="og:description" content="前两篇分别讲了两件事：一个权重怎样用 trellis 码本解码并做 Hadamard 旋转，以及 token 怎样被路由、排序、送进专家。这一篇进入内核本身：在 4× RTX PRO 6000D（156 SM，sm_120a）上服务 DeepSeek-V4.1-Flash 时，MoE 的 decode 内核怎样从 401.3 µs 降到 251.5 µs。原则只有一条：先量出上限，再动手；量不出收">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig1-flat-phases.svg">
+<meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig2-ladder.svg">
+<meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg">
+<meta property="article:published_time" content="2026-12-17T09:20:00.000Z">
+<meta property="article:modified_time" content="2026-12-17T09:17:25.377Z">
+<meta property="article:author" content="ggaaooppeenngg">
+<meta property="article:tag" content="CUDA">
+<meta property="article:tag" content="MoE">
+<meta property="article:tag" content="Quantization">
+<meta property="article:tag" content="EXL3">
+<meta property="article:tag" content="Performance">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig1-flat-phases.svg">
+
+
+<link rel="canonical" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":true,"permalink":"https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/","path":"zh-CN/2026/12/17/EXL3-moe-kernel-optimization/","title":"量化之后，每一微秒从哪里省：EXL3 低比特量化（三）"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>量化之后，每一微秒从哪里省：EXL3 低比特量化（三） | ggaaooppeenngg</title>
+  
+    <script async src="https://www.googletagmanager.com/gtag/js?id=UA-62096626-1"></script>
+  <script class="next-config" data-name="google_analytics" type="application/json">{"tracking_id":"UA-62096626-1","only_pageview":false,"measure_protocol_api_secret":null}</script>
+  <script src="/js/third-party/analytics/google-analytics.js"></script>
+
+  <script src="/js/third-party/analytics/baidu-analytics.js"></script>
+  <script async src="https://hm.baidu.com/hm.js?bb16c5b1fd3302c18e0015bef11eea42"></script>
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">ggaaooppeenngg</p>
+      <i class="logo-line"></i>
+    </a>
+      <p class="site-subtitle" itemprop="description">为什么计算机科学是无限的但生命是有限的</p>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-旅行"><a href="/travel/" rel="section"><i class="plane fa-fw"></i>旅行</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">217</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">117</span></a></li>
+  </ul>
+</nav>
+
+
+
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%85%88%E5%AE%9A%E7%9B%AE%E6%A0%87%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E7%9B%AF%E7%9D%80-MoE-%E5%86%85%E6%A0%B8"><span class="nav-number">1.</span> <span class="nav-text">1. 先定目标：为什么盯着 MoE 内核</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E8%A2%AB%E4%BC%98%E5%8C%96%E7%9A%84%E4%B8%9C%E8%A5%BF%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7%EF%BC%9Aflat-%E7%9A%84%E4%BA%94%E4%B8%AA%E7%9B%B8"><span class="nav-number">2.</span> <span class="nav-text">2. 被优化的东西长什么样：flat 的五个相</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%85%88%E9%87%8F%E4%B8%8A%E9%99%90%EF%BC%9A%E4%B8%89%E4%B8%AA%E6%B6%88%E8%9E%8D%E6%A1%A9%E5%AD%90"><span class="nav-number">3.</span> <span class="nav-text">3. 先量上限：三个消融桩子</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E7%AC%AC%E4%B8%80%E6%8B%9B%EF%BC%9A%E6%AF%8F%E4%B8%AA-SM-%E8%A3%85%E4%B8%8B%E4%B8%A4%E4%B8%AA-CTA%EF%BC%88401-3-%E2%86%92-303-4-%C2%B5s%EF%BC%8C%E2%88%9224-4-%EF%BC%89"><span class="nav-number">4.</span> <span class="nav-text">4. 第一招：每个 SM 装下两个 CTA（401.3 → 303.4 µs，−24.4%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E7%AC%AC%E4%BA%8C%E6%8B%9B%EF%BC%9A%E6%8A%8A%E4%B8%A4%E4%B8%AA-sub-k-%E5%90%88%E6%88%90%E4%B8%80%E4%B8%AA-256-%E7%BA%BF%E7%A8%8B%E5%9D%97%EF%BC%88303-4-%E2%86%92-270-0-%C2%B5s%EF%BC%8C%E7%B4%AF%E8%AE%A1-%E2%88%9232-7-%EF%BC%89"><span class="nav-number">5.</span> <span class="nav-text">5. 第二招：把两个 sub_k 合成一个 256 线程块（303.4 → 270.0 µs，累计 −32.7%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E7%AC%AC%E4%B8%89%E6%8B%9B%EF%BC%9A%E5%89%AA%E6%8E%89%E5%88%86%E6%94%AF%E4%B8%8E%E9%9B%B6%E5%A1%AB%EF%BC%88270-0-%E2%86%92-262-7-%C2%B5s%EF%BC%89"><span class="nav-number">6.</span> <span class="nav-text">6. 第三招：剪掉分支与零填（270.0 → 262.7 µs）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E7%AC%AC%E5%9B%9B%E6%8B%9B%EF%BC%9A%E5%AF%84%E5%AD%98%E5%99%A8%E7%98%A6%E8%BA%AB%EF%BC%88262-7-%E2%86%92-251-5-%C2%B5s%EF%BC%8CREG-80-24-%E2%86%92-78-8%EF%BC%89"><span class="nav-number">7.</span> <span class="nav-text">7. 第四招：寄存器瘦身（262.7 → 251.5 µs，REG 80&#x2F;24 → 78&#x2F;8）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%90%8C%E4%B8%80%E4%B8%AA%E9%97%AE%E9%A2%98%EF%BC%8C%E5%8F%A6%E4%B8%80%E7%A7%8D%E5%BD%A2%E7%8A%B6%EF%BC%9Aprefill-%E7%9A%84-DOF"><span class="nav-number">8.</span> <span class="nav-text">8. 同一个问题，另一种形状：prefill 的 DOF</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E8%B7%AF%E5%BE%84%E4%B8%8E%E9%9B%86%E6%88%90%EF%BC%9A%E4%B8%8D%E6%94%B9%E7%AE%97%E6%9C%AF%E7%9A%84%E4%BC%98%E5%8C%96"><span class="nav-number">9.</span> <span class="nav-text">9. 路径与集成：不改算术的优化</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%81%9C%E5%9C%A8-251-5%EF%BC%9A%E4%B8%89%E6%9D%A1%E5%90%8C%E6%97%B6%E8%B4%B4%E8%BF%91%E7%9A%84%E4%B8%8A%E9%99%90"><span class="nav-number">10.</span> <span class="nav-text">10. 为什么停在 251.5：三条同时贴近的上限</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E5%88%A4%E8%B4%9F%E6%B8%85%E5%8D%95%EF%BC%9A%E8%AF%95%E8%BF%87%E4%BD%86%E4%B8%8D%E6%88%90%E7%AB%8B%E7%9A%84%E6%96%B9%E5%90%91"><span class="nav-number">11.</span> <span class="nav-text">11. 判负清单：试过但不成立的方向</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#12-%E6%94%B6%E6%9D%9F%EF%BC%9A%E5%8F%AF%E8%BF%81%E7%A7%BB%E7%9A%84%E4%B8%83%E6%9D%A1%E7%BB%8F%E9%AA%8C"><span class="nav-number">12.</span> <span class="nav-text">12. 收束：可迁移的七条经验</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+  <p class="site-author-name" itemprop="name">ggaaooppeenngg</p>
+  <div class="site-description" itemprop="description">为什么计算机科学是无限的但生命是有限的</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">117</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">23</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">217</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="links-of-author animated">
+      <span class="links-of-author-item">
+        <a href="https://github.com/ggaaooppeenngg" title="GitHub → https:&#x2F;&#x2F;github.com&#x2F;ggaaooppeenngg" rel="noopener me" target="_blank"><i class="github fa-fw"></i>GitHub</a>
+      </span>
+      <span class="links-of-author-item">
+        <a href="mailto:peng.gao.dut@gmail.com" title="E-Mail → mailto:peng.gao.dut@gmail.com" rel="noopener me" target="_blank"><i class="envelope fa-fw"></i>E-Mail</a>
+      </span>
+  </div>
+
+        </div>
+      </div>
+        <div class="back-to-top animated" role="button" aria-label="返回顶部">
+          <i class="fa fa-arrow-up"></i>
+          <span>0%</span>
+        </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="ggaaooppeenngg">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="ggaaooppeenngg">
+      <meta itemprop="description" content="为什么计算机科学是无限的但生命是有限的">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="量化之后，每一微秒从哪里省：EXL3 低比特量化（三） | ggaaooppeenngg">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          量化之后，每一微秒从哪里省：EXL3 低比特量化（三）
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+      
+
+      <time title="创建时间：2026-12-17 17:20:00 / 修改时间：17:17:25" itemprop="dateCreated datePublished" datetime="2026-12-17T17:20:00+08:00">2026-12-17</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%8A%80%E6%9C%AF/" itemprop="url" rel="index"><span itemprop="name">技术</span></a>
+        </span>
+    </span>
+
+  
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><p>前两篇分别讲了两件事：一个权重怎样用 trellis 码本解码并做 Hadamard 旋转，以及 token 怎样被路由、排序、送进专家。这一篇进入内核本身：在 4× RTX PRO 6000D（156 SM，sm_120a）上服务 DeepSeek-V4.1-Flash 时，MoE 的 decode 内核怎样从 401.3 µs 降到 251.5 µs。原则只有一条：<strong>先量出上限，再动手；量不出收益的方向记下来，不再走。</strong></p>
+<span id="more"></span>
+<style>
+.post-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.post-body .katex-display > .katex { white-space: nowrap; }
+.post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
+.post-body .table-container { overflow-x: auto; position: relative; max-width: 100%; }
+</style>
+<h2 id="1-先定目标：为什么盯着-MoE-内核">1. 先定目标：为什么盯着 MoE 内核</h2>
+<p>在这个服务里，MoE 是单步里最大的一个算子：decode13 稳态下，flat 内核占墙钟 <strong>42.2%</strong>，整层 MoE 占 <strong>50–54%</strong>（62–64 流时约 49%）。因此两轮优化战役都围绕它：</p>
+<table>
+<thead>
+<tr>
+<th>战役</th>
+<th>口径（引擎内 rank 0、bsz 56，槽位计时中位）</th>
+<th>目标</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>第一轮</td>
+<td>401.3 µs</td>
+<td>≤ 321 µs</td>
+<td><strong>达标</strong>：<code>sub1</code> + evict-first <strong>270.0 µs（−32.7%）</strong></td>
+</tr>
+<tr>
+<td>第二轮</td>
+<td>270.0 µs</td>
+<td>≤ 216 µs</td>
+<td><strong>未达</strong>：最好 <strong>251.5 µs（−6.9%）</strong>，仍在主机侧、未进镜像</td>
+</tr>
+</tbody>
+</table>
+<p>两轮累计把 flat 内核的 decode 耗时从 401.3 µs 压到 251.5 µs，降幅 <strong>37.3%</strong>；decode13 吞吐 1108–1112 tok/s。质量门是 GSM8K（满分 200，门限 190，各臂 194–198）。</p>
+<p>三点测量口径要先说明，否则数字无法比较：</p>
+<ul>
+<li><strong>槽位计时，而非端到端</strong>：一次 step 里还有 attention、通信、lm_head 等大量算子，端到端 1–2% 的变化会被噪声淹没；先用片上计时器把 MoE 槽位单独量出来，确定收益后再用 decode13 吞吐与 GSM8K 验收。</li>
+<li><strong>冷 / 暖两种台架</strong>：真实路由回放、测前清 L2，避免&quot;权重恰好在缓存里&quot;制造假收益。</li>
+<li><strong>位精确或过质量门</strong>：每个候选先把输出与参考逐位对比；改动数值路径的，必须过 GSM8K 门限。优化不能拿质量换速度。</li>
+</ul>
+<h2 id="2-被优化的东西长什么样：flat-的五个相">2. 被优化的东西长什么样：flat 的五个相</h2>
+<p>MoE 前向是「路由 → gather → gate/up GEMM → 激活 → down GEMM → 输出散射」。真正承担 decode 的是 <strong>flat 路径</strong>：它把整层做成<strong>一个 kernel</strong>，内部用 5 个相、4 次 grid 级屏障串起来（图 1）：</p>
+<ol>
+<li><strong>gather + 输入旋转</strong>：按 <code>token_sorted</code> 取行，乘 <code>suh</code> 做 128 点 Hadamard；</li>
+<li><strong>gate + up GEMM</strong>：trellis 权重现场解码，fp16 乘加、fp32 累加；</li>
+<li><strong><code>guad</code></strong>：两路输出旋转 + 激活门控 + down 的输入旋转；</li>
+<li><strong>down GEMM</strong>；</li>
+<li><strong>输出旋转与散射</strong>：乘 <code>svh</code> 与路由权重，累加回 token 行。</li>
+</ol>
+<img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig1-flat-phases.svg" class="" title="flat 内核的五个相与四次 grid 屏障">
+<p><strong>图 1　flat 内核的五个相与四次 grid 屏障。</strong> 整层在一个 kernel 内完成；屏障要求整个 grid 的 block 同时常驻，这决定了后面所有关于&quot;每 SM 放几个 block、每块多少线程、多少寄存器&quot;的取舍。</p>
+<p>两个词先约定：<strong>job</strong> 是每个专家按 16 行切出来的工作块（一个专家 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>c</mi></mrow><annotation encoding="application/x-tex">c</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">c</span></span></span></span> 行就是 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false">⌈</mo><mi>c</mi><mi mathvariant="normal">/</mi><mn>16</mn><mo stretchy="false">⌉</mo></mrow><annotation encoding="application/x-tex">\lceil c/16\rceil</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">⌈</span><span class="mord mathnormal">c</span><span class="mord">/16</span><span class="mclose">⌉</span></span></span></span> 个 job），每个 job 自己走完 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi></mrow><annotation encoding="application/x-tex">K</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0715em;">K</span></span></span></span> 维，并在循环内即时解码该专家的权重；<strong>split-K</strong> 是把 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi></mrow><annotation encoding="application/x-tex">K</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0715em;">K</span></span></span></span> 维切给多个 block 做部分和，flat 按列静态切分，部分和以 fp16 写回全局内存，列尾用一把锁按 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span> 顺序把它们串起来。</p>
+<p>它之外还有三条路径，各有各的位置：</p>
+<table>
+<thead>
+<tr>
+<th>路径</th>
+<th>走的时候</th>
+<th>结构</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>DOF</strong></td>
+<td>图外 prefill、行数多</td>
+<td>一层拆成 6 个 kernel；每个 ≤128 行的 job 只解码一次权重（decode once）；int8 MMA</td>
+</tr>
+<tr>
+<td><strong>group / mt</strong></td>
+<td>前两者都不适用时</td>
+<td>按专家分组领任务；多行实例与深预取环（§11 的兜底）</td>
+</tr>
+<tr>
+<td><strong>block</strong></td>
+<td>Python 层按 320 行切块调用</td>
+<td>图捕获与 draft 模型固定走它，块内再落到 flat</td>
+</tr>
+</tbody>
+</table>
+<p>有了这个形状，再看优化就有了坐标：<strong>decode 时一个专家通常只有 1 行，读入一片权重只服务 1 个 token。</strong> 所以问题从来不是 FLOP 不够，而是：怎么让足够多的 CTA 常驻、怎么少做同步和搬运、以及每个权重在返回之前被多少条指令伺候。</p>
+<h2 id="3-先量上限：三个消融桩子">3. 先量上限：三个消融桩子</h2>
+<p>动手之前，先做一组&quot;作弊&quot;实验：把某些部件换成空桩，看时间能掉多少。台架口径是 bsz 56、真实路由回放、冷 / 暖两测，参照版本 <code>fc2</code> 为 <strong>253.9 / 263.4 µs</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>消融（用空桩替换）</th>
+<th>暖 / 冷（µs）</th>
+<th>相对参照</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>张量 HMMA 换成普通 FFMA</td>
+<td>269.3 / 282.7</td>
+<td><strong>+5%</strong></td>
+<td>张量核不是瓶颈</td>
+</tr>
+<tr>
+<td>拷贝改为零填（不发真实加载）</td>
+<td>231.2 / 244.8</td>
+<td><strong>−9%</strong></td>
+<td>全局加载与拷贝本身约占 9%</td>
+</tr>
+<tr>
+<td>trellis 解码算术全部桩掉</td>
+<td>227.8 / 221.6</td>
+<td><strong>−12…−17%</strong></td>
+<td>任何&quot;更便宜的解码&quot;的硬上限</td>
+</tr>
+<tr>
+<td>三桩全上</td>
+<td>173.4 / 185.5</td>
+<td>—</td>
+<td>剩下的同步、索引、标量开销</td>
+</tr>
+<tr>
+<td>连拷贝都不发</td>
+<td>160.7 / 172.8</td>
+<td>—</td>
+<td>骨架的下限</td>
+</tr>
+</tbody>
+</table>
+<p>读这张表有三条结论，直接决定了两轮优化的方向：</p>
+<ol>
+<li><strong>张量核不是限制</strong>（换 FFMA 只慢 5%）：所以&quot;把乘加搬到更快的张量核&quot;并不是主要收益来源。</li>
+<li><strong>搬运与解码是两块大头</strong>：不做零填的拷贝值 9%，解码算术值 12–17%。</li>
+<li><strong>上限是可量化的</strong>：单看解码这一项，即使全部换掉也只能到 ~222 µs。<strong>要把 253.9 往下压，现实空间主要在这 30 µs 里</strong>（另加零填拷贝的 9%）；这既给了信心，也提前说明了第二轮为什么难过。</li>
+</ol>
+<h2 id="4-第一招：每个-SM-装下两个-CTA（401-3-→-303-4-µs，−24-4-）">4. 第一招：每个 SM 装下两个 CTA（401.3 → 303.4 µs，−24.4%）</h2>
+<p>基线的 flat 在每个 SM 上只驻留 1 个 512 线程的 block。第一个大动作是把它变成 <strong>2 个 CTA/SM</strong>：</p>
+<ul>
+<li><strong>寄存器</strong>：每个 SM 的寄存器文件固定，2 个 512 线程的 block 意味着每线程最多 <strong>64 个寄存器</strong>；用 <code>launch_bounds(512, 2)</code> 把约束明确交给编译器，让它按 64 个寄存器重新排指令。</li>
+<li><strong>双缓冲</strong>：开一条两级的缓冲环，拷贝下一级的权重与激活时计算当前级；否则多出来的 CTA 只是轮流等内存。</li>
+<li><strong>grid 按占用率给</strong>：grid = 2 × SM 数，正好每个 SM 两个 block；每个 block 仍然只处理 16 行一个的 job。</li>
+<li><strong>evict-first 权重流</strong>：权重只读一次，打上 <code>evict_first</code> 提示，让它与别的权重互相挤出，而不挤掉其他内核留在 L2 里的脏行（写回行）。这一条在台架上单独值约 4%，也进入了在役版本。</li>
+</ul>
+<p>结果：<strong>401.3 → 303.4 µs（−24.4%）</strong>，GSM8K 198/200。这一招的本质是延迟隐藏：更多常驻 warp 让 SM 在等内存时有别的事做。但它有个代价——64 个寄存器是紧巴巴的，下一招就是围绕这个约束做文章。</p>
+<h2 id="5-第二招：把两个-sub-k-合成一个-256-线程块（303-4-→-270-0-µs，累计-−32-7-）">5. 第二招：把两个 sub_k 合成一个 256 线程块（303.4 → 270.0 µs，累计 −32.7%）</h2>
+<p>2 CTA 版本的每个 512 线程 block 内其实分成两个 256 线程的 sub_k 组，协作算同一列：这需要一次 <code>threadblock_reduce</code>（跨 warp 归约部分和）、一次 shared memory 归约，以及列尾的 warp 同步。</p>
+<p><code>sub1</code> 把它们合成<strong>一个 256 线程的 block（8 个 warp）</strong>：</p>
+<ul>
+<li>每个 warp 负责整列的部分和（每线程的 K 块数是 KPS = TILEBLOCKS_K = 8），于是 <strong><code>threadblock_reduce</code>、shared 归约、列尾 warp 同步全部删掉</strong>；</li>
+<li>列尾那把跨 block 的锁保留——split-K 的各个 block 仍然要按 k 顺序汇总 fp16 部分和；</li>
+<li>寄存器预算从 64 回到 <strong>80</strong>：<code>launch_bounds(256, 3)</code> 使每个 SM 驻留 <strong>3 个 block = 24 个 warp</strong>，grid = 3 × 156 = <strong>468</strong> 个 block；</li>
+<li>一个实现坑：384 个专家比 block 里的 256 个线程多，扫 job 表时必须按 blockDim 分块扫，不能假设&quot;一个线程负责一个专家&quot;。</li>
+</ul>
+<p>结果：<strong>303.4 → 270.0 µs（对基线 −32.7%）</strong>，decode13 1098.2 tok/s，GSM8K 198/200，第一轮目标达成。</p>
+<p>值得注意的一点：3 × 256 线程 = 24 个 warp，其实<strong>比 2 CTA 的 32 个 warp 更少</strong>，却更快——减少的三类同步与多出的 16 个寄存器，价值超过了少掉的 8 个 warp。这是整套优化里最反直觉、也最有用的一课：<strong>占用率不是越高越好，而是&quot;够用且同步最少、寄存器最宽裕&quot;的那个点最好。</strong></p>
+<h2 id="6-第三招：剪掉分支与零填（270-0-→-262-7-µs）">6. 第三招：剪掉分支与零填（270.0 → 262.7 µs）</h2>
+<p>sub1 之后，单次发射的瓶颈开始落到更细的地方。</p>
+<p><strong>nguard：把尾部判断提出循环。</strong> 当专家行数不是 tile 的整数倍，N 方向有 ragged tail，原代码在每个 k-block 里都判一次，编译器因此会在每块插入一次 warp 同步。把判断提到 k 循环外、每个相只判一次，台架冷测从 277.8 降到 269.5 µs（−3.0%）。</p>
+<p><strong>fullcopy：把 16B 拷贝写成带谓词的两条 <code>cp.async</code>。</strong> 原来&quot;每线程拷一份 B、一份 A&quot;会先零填再覆盖；改成 B 以 <code>pB</code> 为条件、A 以 <code>pA = a_m &lt; rows0</code> 为条件（越界行既不写 shared、也不零填），且只对 <code>size_k</code> 为 128 倍数的 sub1 实例启用。两个档位：</p>
+<ul>
+<li><code>=1</code>：谓词条件拷贝，台架 267.3 µs；</li>
+<li><code>=2</code>：把选路在<strong>编译期</strong>定死，ragged 分支与安全指针成为死代码，台架 <strong>253.9 / 263.4 µs</strong>（暖 / 冷），引擎内 <strong>262.7 µs</strong>。</li>
+</ul>
+<p><strong>这里踩过一个坑</strong>：第一版对 B 无条件拷贝，结果引擎在 bsz 320 的边界批次触发 illegal memory access——台架只测了常用 batch，没有测最大值。教训有两条：谓词必须在两个操作数上都精确；以及<strong>边界 batch 必须进回归</strong>。</p>
+<h2 id="7-第四招：寄存器瘦身（262-7-→-251-5-µs，REG-80-24-→-78-8）">7. 第四招：寄存器瘦身（262.7 → 251.5 µs，REG 80/24 → 78/8）</h2>
+<p>256 线程 × 3 block/SM 的上限是每线程 85 个寄存器（80 是编译器选定的档），再想提升，只能让代码少用寄存器。</p>
+<p><strong><code>hid</code>：让列尾的 8 个累加寄存器成为死代码。</strong> <code>HI = false</code>（≤8 行，绝大多数 job）的实例里，<code>frag_c[1][*]</code> 这 8 个累加寄存器只被列尾的运行时行掩码 <code>tok &lt; rows2</code> 碰到——因为掩码是运行期的，编译器无法证明它们没用，于是照样分配。把列尾的读写按 <code>HI</code> 做模板特化后，这 8 个寄存器在 <code>HI=false</code> 实例里成了死代码。台架 <strong>250.6 / 259.2 µs</strong>。</p>
+<p><strong><code>linaddr</code>：把地址算成线性的。</strong> A token tile 的行距原来是 256 B + XOR swizzle，每个 k-block 都要用单独的地址寄存器；改成 <strong>272 B</strong>（17 个 16B 块，多出的 16 B 作为 padding 避开 bank 冲突），<code>ldmatrix</code> 的地址变成 <code>base + 32·kb</code> 一个简单偏移。结果：</p>
+<ul>
+<li>寄存器 / 栈：<strong>80 / 24 → 78 / 8</strong>；</li>
+<li>代价是每级 A 多 256 B，缓冲环变成 16 896 B；</li>
+<li>台架 <strong>248.4 / 257.3 µs</strong>；引擎内 rank 0 <strong>251.5 µs</strong>（对在役 270.0 为 −6.9%，对基线 401.3 为 −37.3%），rank 2 为 211.1 µs，decode13 <strong>1112.0 tok/s</strong>，GSM8K 194/200，结果<strong>位精确</strong>。</li>
+</ul>
+<img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig2-ladder.svg" class="" title="decode 稳态 flat 内核的收益阶梯">
+<p><strong>图 2　decode 稳态 flat 内核的收益阶梯（µs）。</strong> 两轮合计：401.3 → 303.4（2 CTA/SM）→ 270.0（sub1）→ 262.7（fc2）→ 251.5（hid + linaddr）。琥珀虚线是解码全桩掉的上界 ~222 µs——第二轮目标 216 µs 已经越过这条线，因此未达并不意外。</p>
+<h2 id="8-同一个问题，另一种形状：prefill-的-DOF">8. 同一个问题，另一种形状：prefill 的 DOF</h2>
+<p>decode 之后，prefill 是另一种算账方式：4096 个 token 把每个专家喂到平均 256 行，权重只算一遍时算术强度高三个数量级，变成算力受限；此时比&quot;延迟隐藏&quot;更重要的是<strong>每个权重被多少行复用、每次乘加有多快</strong>。</p>
+<p>DOF 于是把一层拆成 6 个 kernel：<code>k_route</code>（设备端路由与分桶）→ <code>k_gather_pairs</code>（gather + 输入旋转 + 量化成 int8，e4m3 行也可就地读取）→ gate + up（合并为一次发射，persistent CTA + 原子工作队列）→ <code>k_guad_rows</code> → down → <code>k_d_sum</code>（每个 token 的 top-k 对在寄存器里求和，不用原子加）。核心只有两条：</p>
+<ul>
+<li><strong>decode once</strong>：一个专家按至多 128 行切 job，一个 128 深的 k-slab 只加载、解码一次，解出的权重反复乘给这个 job 的全部行（flat 是 16 行一个 job，各解一遍）；</li>
+<li><strong>int8 W8A8</strong>：操作数量化成 int8，走 <code>mma.m16n8k32 s8</code>，块级 scale 还原回 fp32；吞吐约为 fp16 路径的 2 倍，代价是数值路径改变，质量由基准评测把关。</li>
+</ul>
+<p>配套的工程优化还有：网格留 12 个 SM 给 NCCL 等集合通信（引擎内 A/B 无显著收益，已记档）、容量从 32 768 对提到 49 152 对、路由与 gather 提前到 gate 回调钩子、深预取环、<code>k_d_sum</code> 去原子。结果：<strong>prefill 4096 行一层 2.5–2.9 ms</strong>，对比按专家逐段执行的 11.6 ms。</p>
+<h2 id="9-路径与集成：不改算术的优化">9. 路径与集成：不改算术的优化</h2>
+<p>内核快不等于服务快，还要保证请求真的走对路径：</p>
+<ul>
+<li><strong>图捕获固定路径</strong>：抓图与预热批次一律走 block 路径（块内落到 flat），不走 DOF 或按专家区间，保证 CUDA graph 捕获与重放的是同一串调用。320 行的 replay 图因此一次 flat 调用完成（容量从 1024 对提到 2048 对）。</li>
+<li><strong>drafter 复用同一扩展</strong>：DSpark 草稿层的 128 专家层使用同一套内核与 <code>mcg</code> 码本，但永远走 block → flat，不碰 DOF；配套把 flat 的最大 pairs 提到 8192、最大 job 数提到 1536。<code>k = 3</code>、c256-FLy 的 DSpark 草稿配置相对朴素 draft 带来 <strong>+30.8%</strong> 的收益，已进入在役形态。</li>
+<li><strong>Python 侧按 320 行切块</strong>：块太大装不进 staging、太小调用开销上升，320 行是两者折中后的部署值。</li>
+</ul>
+<p>这些改动不碰一条指令，但它们决定&quot;内核算出来的 270 µs&quot;能不能变成端到端吞吐。</p>
+<h2 id="10-为什么停在-251-5：三条同时贴近的上限">10. 为什么停在 251.5：三条同时贴近的上限</h2>
+<p>到 251.5 µs，三个瓶颈同时贴近：</p>
+<p><strong>（1）整数 / 逻辑管线吞吐（主因，约 88%）。</strong> 12-06 的微基准测出，这个架构上 LOP3、PRMT、IDP4A、IMAD、HFMA2 等整数 / 逻辑管线每周期每 SM 只能发射 <strong>约 2 条 warp 指令</strong>。把整层指令账加起来：</p>
+<ul>
+<li>IMAD 32.7M + IDP 28.9M + SHF 26.3M + SGXT 21.7M + PRMT 18.2M + LOP3 6.6M + … ≈ <strong>1.55 亿条整数管线指令</strong>；</li>
+<li>按 2.24 GHz 折算约 <strong>222 µs</strong>，对实测 251.5 µs 就是 <strong>88%</strong>；</li>
+<li>每个 k-block 的 37 条整数指令里，<strong>16 条是位流窗口抽取、16 条是 IMAD + IDP</strong>，在 trellis 码本下都省不掉（图 3）。</li>
+</ul>
+<img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg" class="" title="每个 k-block 的 37 条整数管线指令构成与 88% 的归因">
+<p><strong>图 3　每个 k-block 的 37 条整数管线指令构成。</strong> 窗口抽取（16）与 IMAD + IDP（16）合计占 32 条；全层约 1.55 亿条整数管线指令，按每 SM 每周期 2 条折算 222 µs，已覆盖实测 251.5 µs 的 88%。</p>
+<p><strong>（2）DRAM 读放大（约 66% 峰值）。</strong> 每次发射读约 <strong>240 MB</strong> 权重（97.6 个 job × 2.46 MB/专家，lanes 640、gate <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>=</mo><mn>5120</mn></mrow><annotation encoding="application/x-tex">K=5120</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0715em;">K</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">5120</span></span></span></span> 为 40 个 k-tile，down 反过来），实测 <strong>~914 GB/s</strong>，是峰值的 <strong>66%</strong>。这也同时否定了&quot;换 4-bit 字母表&quot;：2 bit → 4 bit 会把每次发射的权重流从 240 MB 翻倍，DRAM 先爆。</p>
+<p><strong>（3）装载延迟与屏障（骨架）。</strong> 每个 job 600 个 k-tile，每个 block 每相约 137 个 stage；每级的 rest 是 0.99 / 1.18 / 1.41 µs（SM 上三个槽位），wait 0.13–0.2 µs，gap 0.1–0.2 µs——这些是 LDSM / LDS 往返延迟与每级屏障的底。</p>
+<p>三条线同时贴近意味着：<strong>补丁级优化的空间已经只剩 ≤1% 的零头。</strong> 再要一个数量级，只能从码本本身下手——换掉 trellis 码本（重新定量，减少每个 k-block 必须执行的整数指令），并重写一个不溢出的 64 寄存器内核。这属于路线变更，不是打补丁。</p>
+<h2 id="11-判负清单：试过但不成立的方向">11. 判负清单：试过但不成立的方向</h2>
+<p>负结果与正结果同样重要——它们划定了问题的边界，也避免后来者重走：</p>
+<table>
+<thead>
+<tr>
+<th>想法</th>
+<th>结果</th>
+<th>原因 / 含义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>去锁动态调度（含前瞻竞态修复）</td>
+<td>慢 <strong>11–12%</strong></td>
+<td>静态 split-K + 列尾锁的同步成本，低于动态调度与免锁协议</td>
+</tr>
+<tr>
+<td>256 车道 stage</td>
+<td>慢 <strong>25%</strong>（REG 80 / STACK 80）</td>
+<td>寄存器与栈溢出</td>
+</tr>
+<tr>
+<td>4 块/SM</td>
+<td>慢 <strong>12%</strong>（REG 64 / STACK 56）</td>
+<td>寄存器压太狠，溢出抵消并发</td>
+</tr>
+<tr>
+<td>m-buffer 环 G=4</td>
+<td>台架 −3%，引擎 <strong>+28%</strong></td>
+<td>台架与引擎不一致，以引擎为准</td>
+</tr>
+<tr>
+<td>fold（去掉 HFMA2 改写）</td>
+<td>慢 <strong>16%</strong></td>
+<td>省了不该省的算术</td>
+</tr>
+<tr>
+<td>三缓冲环</td>
+<td>慢 1%（位精确）</td>
+<td>无收益</td>
+</tr>
+<tr>
+<td>diet（列尾重算行数 / 指针）</td>
+<td>慢 1%</td>
+<td>用计算换寄存器不值</td>
+</tr>
+<tr>
+<td>IMMA-for-K2</td>
+<td>慢 <strong>5–13%</strong></td>
+<td>累加形状不适配</td>
+</tr>
+<tr>
+<td>4-bit 原生字母表（E2M1 / NVFP4 / QMMA）</td>
+<td>否决</td>
+<td>权重流 240 MB 翻倍，DRAM 已 66% 峰值 → 带宽受限；且张量核本就不是瓶颈</td>
+</tr>
+<tr>
+<td>n-major trellis 重排</td>
+<td>无变化</td>
+<td>DRAM 占用 51% 不变，本内核不受访存模式限制</td>
+</tr>
+<tr>
+<td>had-64 车道重定量</td>
+<td>持平 / 略差</td>
+<td>与现有方案持平，2-bit 质量门略差；四卡 TP 均分问题就此结案</td>
+</tr>
+</tbody>
+</table>
+<p>另有一批更小的结构变体（192 车道块、mega 块、加权分区、反向块到切片、mbarrier 环等）也都慢于基线，不再逐一列数。这张表的用法是：下次有人提出&quot;要不要试试 X&quot;，先看它是否已在这张表里。</p>
+<h2 id="12-收束：可迁移的七条经验">12. 收束：可迁移的七条经验</h2>
+<ol>
+<li><strong>先量上限，再写代码。</strong> 三个消融桩子一下午就能告诉你&quot;解码最多值 12–17%、张量核只有 5%&quot;，比盲调一周更有用。</li>
+<li><strong>占用率优先，但寄存器是硬通货。</strong> 24 个 warp 胜过 32 个 warp 的前提，是少了三类同步、多了 16 个寄存器。</li>
+<li><strong>删同步往往是最大的一笔。</strong> <code>sub1</code> 删掉 <code>threadblock_reduce</code>、shared 归约与列尾 warp 同步，本身就值 −32.7%。</li>
+<li><strong>编译期特化胜过运行期分支。</strong> <code>HI=false</code> 让 8 个累加寄存器成死代码，<code>fullcopy=2</code> 让 ragged 分支与安全指针消失。</li>
+<li><strong>搬运要精确：不零填、按谓词拷、地址线性化、权重 evict-first。</strong> 这些不是数学，却每项值几个百分点。</li>
+<li><strong>台架与引擎同权，边界 batch 必须测。</strong> m-buffer G=4 台架赚、引擎亏；无条件拷贝的 B 在 bsz 320 直接越界。冷 / 暖、真实路由、逐位 CHECK 是基础设施，不是可选项。</li>
+<li><strong>把判负清单与物理上限写下来。</strong> 知道为什么停在 251.5，和知道怎么到 251.5 同样重要。</li>
+</ol>
+<p><strong>现状</strong>：在役 flat 内核为 270.0 µs（对基线 −32.7%）；最佳候选 <code>fc2 + hid + linaddr</code> 为 251.5 µs（对基线 −37.3%、对在役 −6.9%），GSM8K 194/200，等待采纳。下一步若要再上一个数量级，需要换码本重新定量，并重写成不溢出的 64 寄存器内核——这已是下一篇的题目。</p>
+<hr>
+<p><strong>口径与依据</strong>：硬件为 4× RTX PRO 6000D（156 SM，sm_120a），模型为 DeepSeek-V4.1-Flash，路由专家为 had-128 EXL3 3 bpw（<code>mul1</code> 码本），drafter 为 <code>mcg</code> 码本；文中 µs 数均为引擎内 rank 0、bsz 56、槽位计时中位（除非写明台架冷 / 暖），台架参照版本为 <code>fc2</code>（253.9 / 263.4 µs）；GSM8K 门限 190/200。数字来自项目内部台架、引擎 A/B 臂与 ncu 实测，不代表其他硬件或模型的绝对性能。</p>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/CUDA/" rel="tag"># CUDA</a>
+              <a href="/tags/MoE/" rel="tag"># MoE</a>
+              <a href="/tags/Quantization/" rel="tag"># Quantization</a>
+              <a href="/tags/EXL3/" rel="tag"># EXL3</a>
+              <a href="/tags/Performance/" rel="tag"># Performance</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/zh-CN/2026/12/17/EXL3-moe-compute/" rel="prev" title="量化之后，token 该去找谁：EXL3 低比特量化（二）">
+                  <i class="fa fa-angle-left"></i> 量化之后，token 该去找谁：EXL3 低比特量化（二）
+                </a>
+            </div>
+            <div class="post-nav-item">
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+    <div class="comments giscus-container"></div>
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 2014 – 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">ggaaooppeenngg</span>
+  </div>
+  <div class="powered-by">由 <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a> 强力驱动
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="reading-progress-bar"></div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.umd.js" integrity="sha256-a+H7FYzJv6oU2hfsfDGM2Ohw/cR9v+hPfxHCLdmCrE8=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lozad.js/1.16.0/lozad.min.js" integrity="sha256-mOFREFhqmHeQbXpK2lp4nA3qooVgACfh88fpJftLBbc=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  
+
+
+
+  <script src="/js/third-party/fancybox.js"></script>
+
+
+
+  
+
+
+
+
+  
+
+  <script class="next-config" data-name="enableMath" type="application/json">false</script><link rel="stylesheet" href="//cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+
+
+<script>
+(function () {
+  function mountGiscus() {
+    var box = document.querySelector('.giscus-container');
+    if (!box || box.dataset.mounted) return;
+    box.dataset.mounted = '1';
+    var s = document.createElement('script');
+    s.setAttribute('src', "https://giscus.app/client.js");
+    s.setAttribute('data-repo', "ggaaooppeenngg/ggaaooppeenngg.github.io");
+    s.setAttribute('data-repo-id', "MDEwOlJlcG9zaXRvcnkzMzI0MzY4Mw==");
+    s.setAttribute('data-category', "Q&A");
+    s.setAttribute('data-category-id', "DIC_kwDOAftCI84DEmO7");
+    s.setAttribute('data-mapping', "pathname");
+    s.setAttribute('data-strict', "0");
+    s.setAttribute('data-reactions-enabled', "1");
+    s.setAttribute('data-emit-metadata', "0");
+    s.setAttribute('data-input-position', "top");
+    s.setAttribute('data-theme', "preferred_color_scheme");
+    s.setAttribute('data-lang', "zh-CN");
+    s.setAttribute('data-loading', "lazy");
+    s.setAttribute('crossorigin', "anonymous");
+    s.async = true;
+    box.appendChild(s);
+  }
+  if (document.readyState !== 'loading') mountGiscus();
+  else document.addEventListener('DOMContentLoaded', mountGiscus);
+  document.addEventListener('page:loaded', mountGiscus);
+})();
+</script>
+</body>
+</html>
