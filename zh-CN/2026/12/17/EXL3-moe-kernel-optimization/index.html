@@ -31,7 +31,7 @@
 <meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig2-ladder.svg">
 <meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg">
 <meta property="article:published_time" content="2026-12-17T09:20:00.000Z">
-<meta property="article:modified_time" content="2026-12-17T09:44:17.156Z">
+<meta property="article:modified_time" content="2026-12-17T09:54:20.516Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="CUDA">
 <meta property="article:tag" content="MoE">
@@ -126,7 +126,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%85%88%E7%9C%8B%E6%94%B6%E7%9B%8A%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E7%9B%AF%E7%9D%80-MoE-%E5%86%85%E6%A0%B8"><span class="nav-number">1.</span> <span class="nav-text">1. 先看收益：为什么盯着 MoE 内核</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E8%A2%AB%E4%BC%98%E5%8C%96%E7%9A%84%E4%B8%9C%E8%A5%BF%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7%EF%BC%9Aflat-%E7%9A%84%E4%BA%94%E4%B8%AA%E7%9B%B8"><span class="nav-number">2.</span> <span class="nav-text">2. 被优化的东西长什么样：flat 的五个相</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%85%88%E9%87%8F%E4%B8%8A%E9%99%90%EF%BC%9A%E4%B8%89%E4%B8%AA%E6%B6%88%E8%9E%8D%E6%A1%A9%E5%AD%90"><span class="nav-number">3.</span> <span class="nav-text">3. 先量上限：三个消融桩子</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%BC%98%E5%8C%96%E4%B8%80%EF%BC%9A%E6%AF%8F%E4%B8%AA-SM-%E8%A3%85%E4%B8%8B%E4%B8%A4%E4%B8%AA-CTA%EF%BC%88401-3-%E2%86%92-303-4-%C2%B5s%EF%BC%8C%E2%88%9224-4-%EF%BC%89"><span class="nav-number">4.</span> <span class="nav-text">4. 优化一：每个 SM 装下两个 CTA（401.3 → 303.4 µs，−24.4%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%BC%98%E5%8C%96%E4%BA%8C%EF%BC%9A%E6%8A%8A%E4%B8%A4%E4%B8%AA-sub-k-%E5%90%88%E6%88%90%E4%B8%80%E4%B8%AA-256-%E7%BA%BF%E7%A8%8B%E5%9D%97%EF%BC%88303-4-%E2%86%92-270-0-%C2%B5s%EF%BC%8C%E7%B4%AF%E8%AE%A1-%E2%88%9232-7-%EF%BC%89"><span class="nav-number">5.</span> <span class="nav-text">5. 优化二：把两个 sub_k 合成一个 256 线程块（303.4 → 270.0 µs，累计 −32.7%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E4%BC%98%E5%8C%96%E4%B8%89%EF%BC%9A%E5%89%AA%E6%8E%89%E5%88%86%E6%94%AF%E4%B8%8E%E9%9B%B6%E5%A1%AB%EF%BC%88270-0-%E2%86%92-262-7-%C2%B5s%EF%BC%89"><span class="nav-number">6.</span> <span class="nav-text">6. 优化三：剪掉分支与零填（270.0 → 262.7 µs）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E4%BC%98%E5%8C%96%E5%9B%9B%EF%BC%9A%E5%AF%84%E5%AD%98%E5%99%A8%E7%98%A6%E8%BA%AB%EF%BC%88262-7-%E2%86%92-251-5-%C2%B5s%EF%BC%8CREG-80-24-%E2%86%92-78-8%EF%BC%89"><span class="nav-number">7.</span> <span class="nav-text">7. 优化四：寄存器瘦身（262.7 → 251.5 µs，REG 80&#x2F;24 → 78&#x2F;8）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%90%8C%E4%B8%80%E4%B8%AA%E9%97%AE%E9%A2%98%EF%BC%8C%E5%8F%A6%E4%B8%80%E7%A7%8D%E5%BD%A2%E7%8A%B6%EF%BC%9Aprefill-%E7%9A%84-DOF"><span class="nav-number">8.</span> <span class="nav-text">8. 同一个问题，另一种形状：prefill 的 DOF</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E8%B7%AF%E5%BE%84%E4%B8%8E%E9%9B%86%E6%88%90%EF%BC%9A%E4%B8%8D%E6%94%B9%E7%AE%97%E6%9C%AF%E7%9A%84%E4%BC%98%E5%8C%96"><span class="nav-number">9.</span> <span class="nav-text">9. 路径与集成：不改算术的优化</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%81%9C%E5%9C%A8-251-5%EF%BC%9A%E4%B8%89%E6%9D%A1%E5%90%8C%E6%97%B6%E8%B4%B4%E8%BF%91%E7%9A%84%E4%B8%8A%E9%99%90"><span class="nav-number">10.</span> <span class="nav-text">10. 为什么停在 251.5：三条同时贴近的上限</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E5%88%A4%E8%B4%9F%E6%B8%85%E5%8D%95%EF%BC%9A%E8%AF%95%E8%BF%87%E4%BD%86%E4%B8%8D%E6%88%90%E7%AB%8B%E7%9A%84%E6%96%B9%E5%90%91"><span class="nav-number">11.</span> <span class="nav-text">11. 判负清单：试过但不成立的方向</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#12-%E6%94%B6%E6%9D%9F%EF%BC%9A%E5%8F%AF%E8%BF%81%E7%A7%BB%E7%9A%84%E4%B8%83%E6%9D%A1%E7%BB%8F%E9%AA%8C"><span class="nav-number">12.</span> <span class="nav-text">12. 收束：可迁移的七条经验</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%85%88%E7%9C%8B%E6%94%B6%E7%9B%8A%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E7%9B%AF%E7%9D%80-MoE-%E5%86%85%E6%A0%B8"><span class="nav-number">1.</span> <span class="nav-text">1. 先看收益：为什么盯着 MoE 内核</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E8%A2%AB%E4%BC%98%E5%8C%96%E7%9A%84%E4%B8%9C%E8%A5%BF%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7%EF%BC%9Aflat-%E7%9A%84%E4%BA%94%E4%B8%AA%E7%9B%B8"><span class="nav-number">2.</span> <span class="nav-text">2. 被优化的东西长什么样：flat 的五个相</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%85%88%E9%87%8F%E4%B8%8A%E9%99%90%EF%BC%9A%E4%B8%89%E4%B8%AA%E6%B6%88%E8%9E%8D%E6%A1%A9%E5%AD%90"><span class="nav-number">3.</span> <span class="nav-text">3. 先量上限：三个消融桩子</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%BC%98%E5%8C%96%E4%B8%80%EF%BC%9A%E6%AF%8F%E4%B8%AA-SM-%E8%A3%85%E4%B8%8B%E4%B8%A4%E4%B8%AA-CTA%EF%BC%88401-3-%E2%86%92-303-4-%C2%B5s%EF%BC%8C%E2%88%9224-4-%EF%BC%89"><span class="nav-number">4.</span> <span class="nav-text">4. 优化一：每个 SM 装下两个 CTA（401.3 → 303.4 µs，−24.4%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%BC%98%E5%8C%96%E4%BA%8C%EF%BC%9A%E6%8A%8A%E4%B8%A4%E4%B8%AA-sub-k-%E5%90%88%E6%88%90%E4%B8%80%E4%B8%AA-256-%E7%BA%BF%E7%A8%8B%E5%9D%97%EF%BC%88303-4-%E2%86%92-270-0-%C2%B5s%EF%BC%8C%E7%B4%AF%E8%AE%A1-%E2%88%9232-7-%EF%BC%89"><span class="nav-number">5.</span> <span class="nav-text">5. 优化二：把两个 sub_k 合成一个 256 线程块（303.4 → 270.0 µs，累计 −32.7%）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E4%BC%98%E5%8C%96%E4%B8%89%EF%BC%9A%E5%89%AA%E6%8E%89%E5%88%86%E6%94%AF%E4%B8%8E%E9%9B%B6%E5%A1%AB%EF%BC%88270-0-%E2%86%92-262-7-%C2%B5s%EF%BC%89"><span class="nav-number">6.</span> <span class="nav-text">6. 优化三：剪掉分支与零填（270.0 → 262.7 µs）</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E4%BB%A3%E5%8F%B7%E5%B0%8F%E6%8A%84"><span class="nav-number">6.1.</span> <span class="nav-text">6.1 代号小抄</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E4%BC%98%E5%8C%96%E5%9B%9B%EF%BC%9A%E5%AF%84%E5%AD%98%E5%99%A8%E7%98%A6%E8%BA%AB%EF%BC%88262-7-%E2%86%92-251-5-%C2%B5s%EF%BC%8CREG-80-24-%E2%86%92-78-8%EF%BC%89"><span class="nav-number">7.</span> <span class="nav-text">7. 优化四：寄存器瘦身（262.7 → 251.5 µs，REG 80&#x2F;24 → 78&#x2F;8）</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%90%8C%E4%B8%80%E4%B8%AA%E9%97%AE%E9%A2%98%EF%BC%8C%E5%8F%A6%E4%B8%80%E7%A7%8D%E5%BD%A2%E7%8A%B6%EF%BC%9Aprefill-%E7%9A%84-DOF"><span class="nav-number">8.</span> <span class="nav-text">8. 同一个问题，另一种形状：prefill 的 DOF</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E8%B7%AF%E5%BE%84%E4%B8%8E%E9%9B%86%E6%88%90%EF%BC%9A%E4%B8%8D%E6%94%B9%E7%AE%97%E6%9C%AF%E7%9A%84%E4%BC%98%E5%8C%96"><span class="nav-number">9.</span> <span class="nav-text">9. 路径与集成：不改算术的优化</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%81%9C%E5%9C%A8-251-5%EF%BC%9A%E4%B8%89%E6%9D%A1%E5%90%8C%E6%97%B6%E8%B4%B4%E8%BF%91%E7%9A%84%E4%B8%8A%E9%99%90"><span class="nav-number">10.</span> <span class="nav-text">10. 为什么停在 251.5：三条同时贴近的上限</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E5%88%A4%E8%B4%9F%E6%B8%85%E5%8D%95%EF%BC%9A%E8%AF%95%E8%BF%87%E4%BD%86%E4%B8%8D%E6%88%90%E7%AB%8B%E7%9A%84%E6%96%B9%E5%90%91"><span class="nav-number">11.</span> <span class="nav-text">11. 判负清单：试过但不成立的方向</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#12-%E6%94%B6%E6%9D%9F%EF%BC%9A%E5%8F%AF%E8%BF%81%E7%A7%BB%E7%9A%84%E4%B8%83%E6%9D%A1%E7%BB%8F%E9%AA%8C"><span class="nav-number">12.</span> <span class="nav-text">12. 收束：可迁移的七条经验</span></a></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -219,7 +219,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-17 17:20:00 / 修改时间：17:44:17" itemprop="dateCreated datePublished" datetime="2026-12-17T17:20:00+08:00">2026-12-17</time>
+      <time title="创建时间：2026-12-17 17:20:00 / 修改时间：17:54:20" itemprop="dateCreated datePublished" datetime="2026-12-17T17:20:00+08:00">2026-12-17</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -400,13 +400,57 @@
 <p>值得注意的一点：3 × 256 线程 = 24 个 warp，其实<strong>比 2 CTA 的 32 个 warp 更少</strong>，却更快——减少的三类同步与多出的 16 个寄存器，价值超过了少掉的 8 个 warp。这是整套优化里最反直觉、也最有用的一课：<strong>占用率不是越高越好，而是&quot;够用且同步最少、寄存器最宽裕&quot;的那个点最好。</strong></p>
 <h2 id="6-优化三：剪掉分支与零填（270-0-→-262-7-µs）">6. 优化三：剪掉分支与零填（270.0 → 262.7 µs）</h2>
 <p>sub1 之后，单次发射的瓶颈开始落到更细的地方。</p>
-<p><strong>nguard：把尾部判断提出循环。</strong> 当专家行数不是 tile 的整数倍，N 方向有 ragged tail，原代码在每个 k-block 里都判一次，编译器因此会在每块插入一次 warp 同步。把判断提到 k 循环外、每个相只判一次，台架冷测从 277.8 降到 269.5 µs（−3.0%）。</p>
+<p><strong>nguard：把尾部判断提出循环。</strong> 当某一维（这里是 N 方向）不是 tile 的整数倍时，最后一块只有部分有效，称为 ragged tail；原代码在每个 k-block 里都判一次，编译器因此会在每块插入一次 warp 同步。把判断提到 k 循环外、每个相只判一次，台架冷测从 277.8 降到 269.5 µs（−3.0%）。</p>
 <p><strong>fullcopy：把 16B 拷贝写成带谓词的两条 <code>cp.async</code>。</strong> 原来&quot;每线程拷一份 B、一份 A&quot;会先零填再覆盖；改成 B 以 <code>pB</code> 为条件、A 以 <code>pA = a_m &lt; rows0</code> 为条件（越界行既不写 shared、也不零填），且只对 <code>size_k</code> 为 128 倍数的 sub1 实例启用。两个档位：</p>
 <ul>
 <li><code>=1</code>：谓词条件拷贝，台架 267.3 µs；</li>
 <li><code>=2</code>：把选路在<strong>编译期</strong>定死，ragged 分支与安全指针成为死代码，台架 <strong>253.9 / 263.4 µs</strong>（暖 / 冷），引擎内 <strong>262.7 µs</strong>。</li>
 </ul>
 <p><strong>这里踩过一个坑</strong>：第一版对 B 无条件拷贝，结果引擎在 bsz 320 的边界批次触发 illegal memory access——台架只测了常用 batch，没有测最大值。教训有两条：谓词必须在两个操作数上都精确；以及<strong>边界 batch 必须进回归</strong>。</p>
+<h3 id="6-1-代号小抄">6.1 代号小抄</h3>
+<p>后面会反复出现几个补丁代号，它们不是 API，只是各变体的名字：</p>
+<table>
+<thead>
+<tr>
+<th>代号</th>
+<th>含义</th>
+<th>一句话作用</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ragged</code></td>
+<td>ragged tail（通用术语）</td>
+<td>某一维不是 tile 的整数倍时最后一块不满（如 N 方向只剩部分有效列），要用谓词 / 掩码保护</td>
+</tr>
+<tr>
+<td><code>nguard</code></td>
+<td>N-guard 补丁</td>
+<td>把 ragged-tail 判断从每个 k-block 提到每个 phase 一次，去掉每块的 warp 同步</td>
+</tr>
+<tr>
+<td><code>fullcopy</code></td>
+<td>带谓词的整块拷贝</td>
+<td>每线程一条 B、一条 A 的 16B <code>cp.async</code>：B 按 <code>pB</code>、A 按 <code>pA = a_m &lt; rows0</code>；越界不写 shared、也不零填</td>
+</tr>
+<tr>
+<td><code>fc2</code></td>
+<td>fullcopy 的第 2 档（编译期特化）</td>
+<td>走哪条路径在编译期定死，ragged 分支与安全指针成死代码；引擎 262.7 µs</td>
+</tr>
+<tr>
+<td><code>hid</code></td>
+<td><code>HI=false</code> 特化（≤8 行）</td>
+<td>把只服务第 9–16 行的列尾读写与 8 个累加寄存器变成死代码</td>
+</tr>
+<tr>
+<td><code>linaddr</code></td>
+<td>线性寻址</td>
+<td>A 行距 272 B（17×16B），<code>ldmatrix</code> 地址 = <code>base + 32·kb</code>；寄存器 / 栈 80/24 → 78/8</td>
+</tr>
+</tbody>
+</table>
+<p>最终候选 <code>fc2 + hid + linaddr</code> 就是后三处（谓词拷贝的编译期特化、HI=false 寄存器瘦身、线性寻址）的叠加。</p>
 <h2 id="7-优化四：寄存器瘦身（262-7-→-251-5-µs，REG-80-24-→-78-8）">7. 优化四：寄存器瘦身（262.7 → 251.5 µs，REG 80/24 → 78/8）</h2>
 <p>256 线程 × 3 block/SM 的上限是每线程 85 个寄存器（80 是编译器选定的档），再想提升，只能让代码少用寄存器。</p>
 <p><strong><code>hid</code>：让列尾的 8 个累加寄存器成为死代码。</strong> <code>HI = false</code>（≤8 行，绝大多数 job）的实例里，<code>frag_c[1][*]</code> 这 8 个累加寄存器只被列尾的运行时行掩码 <code>tok &lt; rows2</code> 碰到——因为掩码是运行期的，编译器无法证明它们没用，于是照样分配。把列尾的读写按 <code>HI</code> 做模板特化后，这 8 个寄存器在 <code>HI=false</code> 实例里成了死代码。台架 <strong>250.6 / 259.2 µs</strong>。</p>
