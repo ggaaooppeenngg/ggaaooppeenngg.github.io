@@ -47,12 +47,11 @@
   .xcell .cnt{display:block; font-family:var(--mono); font-size:11px; font-weight:600; color:var(--ink-2); line-height:1.3}
   .xcell.m16{background:#a9d3cd}
   .xcell.m32{background:var(--accent)}
-  .xcell.m64{background:var(--amber)}
-  .xcell.recon{background:var(--slate)}
+  .xcell.dof{background:var(--amber)}
   .xcell.m16 .eid{color:var(--ink-2); opacity:.85}
   .xcell.m16 .cnt{color:var(--ink)}
-  .xcell.m32 .eid, .xcell.m64 .eid, .xcell.recon .eid{color:#fff; opacity:.78}
-  .xcell.m32 .cnt, .xcell.m64 .cnt, .xcell.recon .cnt{color:#fff}
+  .xcell.m32 .eid, .xcell.dof .eid{color:#fff; opacity:.78}
+  .xcell.m32 .cnt, .xcell.dof .cnt{color:#fff}
   .legend{display:flex; gap:5px 14px; flex-wrap:wrap; font-size:11.5px; color:var(--ink-3); margin-top:9px; justify-content:center}
   .lg{display:inline-flex; align-items:center; gap:5px}
   .sw{display:inline-block; width:10px; height:10px; border-radius:2px}
@@ -105,10 +104,9 @@
     <div class="xgrid" id="xgrid"></div>
     <div class="legend">
       <span class="lg"><span class="sw e"></span>0 行</span>
-      <span class="lg"><span class="sw a"></span>1–16 行 → m_tile 16</span>
-      <span class="lg"><span class="sw b"></span>17–32 → m_tile 32</span>
-      <span class="lg"><span class="sw c"></span>33–128 行 → m_tile 64</span>
-      <span class="lg"><span class="sw d"></span>&gt;128 行 → BatchRecon</span>
+      <span class="lg"><span class="sw a"></span>1–16 行 → flat（1 个 16 行 job）</span>
+      <span class="lg"><span class="sw b"></span>17–128 行 → flat（ceil(c/16) 个 job）</span>
+      <span class="lg"><span class="sw c"></span>&gt;128 行 → DOF（≤128 行/job）</span>
     </div>
   </div>
 
@@ -188,13 +186,12 @@
     sampleEl.innerHTML = html;
     snoteEl.textContent = '示意只展示前 ' + res.sample.length + ' 个 token；本批共 ' + bsz + ' 个 token，A = ' + bsz + ' × ' + TOPK + ' = ' + (bsz * TOPK) + ' 个 (token, 专家) 对。';
 
-    var t16 = 0, t32 = 0, t64 = 0, tre = 0;
+    var one = 0, many = 0, dof = 0;
     cnt.forEach(function (c, i) {
       var cls = 'xcell';
-      if (c > 128) { cls += ' recon'; tre++; }
-      else if (c > 32) { cls += ' m64'; t64++; }
-      else if (c > 16) { cls += ' m32'; t32++; }
-      else if (c > 0) { cls += ' m16'; t16++; }
+      if (c > 128) { cls += ' dof'; dof++; }
+      else if (c > 16) { cls += ' m32'; many++; }
+      else if (c > 0) { cls += ' m16'; one++; }
       cellEls[i].className = cls;
       cellEls[i].title = '专家 e' + i + '：' + c + ' 行';
       cntEls[i].textContent = String(c);
@@ -204,15 +201,16 @@
     read.innerHTML =
       '<div><span class="k">bsz </span>= <span class="v">' + bsz + '</span>　｜　<span class="k">assignment 数 A = bsz·top-k </span>= <span class="v">' + (bsz * TOPK) + '</span></div>' +
       '<div><span class="k">平均行数/专家 </span>= <span class="v">' + (bsz * TOPK / E).toFixed(2) + '</span>　｜　<span class="k">最多 </span>= <span class="v">' + mx + '</span>　｜　<span class="k">最少 </span>= <span class="v">' + mn + '</span>　｜　<span class="k">活跃专家 </span>= <span class="v">' + active + ' / ' + E + '</span></div>';
-    if (bsz <= 32) {
-      tierEl.innerHTML = '<b>走的路径：</b>decode 协作内核（按 (token, expert) slot 并行，不走按专家分组）。<br>这时平均每专家只有 ' + (bsz * TOPK / E).toFixed(2) + ' 行，' + (E - active) + ' 个专家完全空闲——重点是把少数活跃专家的权重读满带宽，而不是把行凑大。';
+    if (dof > 0) {
+      tierEl.innerHTML = '<b>按行数预演选路（图外 eager、DO=1）：</b>' +
+        '<span class="tag" style="background:var(--amber-wash);color:var(--amber)">DOF</span> ' + dof + ' 位专家（>128 行）　' +
+        '<span class="tag">flat</span> ' + (one + many) + ' 位专家（≤128 行）<br>' +
+        'DOF 每个专家按 ≤128 行切 job，每 job 只解码一次权重（decode once）；flat 按 16 行切 job：本批 ' + many + ' 位专家需要多个 job、' + one + ' 位只有 1 个 job。' +
+        '平均 ' + (bsz * TOPK / E).toFixed(1) + ' 行/专家，最大 ' + mx + ' 行。';
     } else {
-      tierEl.innerHTML = '<b>走的路径：</b>排序分组 + 融合内核（CUDA 上每专家 ≤128 行），按行数分档：<br>' +
-        '<span class="tag">m_tile 16</span> ' + t16 + ' 个　' +
-        '<span class="tag">m_tile 32</span> ' + t32 + ' 个　' +
-        '<span class="tag" style="background:var(--amber-wash);color:var(--amber)">m_tile 64</span> ' + t64 + ' 个　' +
-        '<span class="tag" style="background:#eef0f7;color:#3f4d7a">BatchRecon</span> ' + tre + ' 个<br>' +
-        '平均 ' + (bsz * TOPK / E).toFixed(1) + ' 行/专家；行数越不均衡，tile 档位越多、长尾越明显（最多 ' + mx + ' 行）。';
+      tierEl.innerHTML = '<b>按行数预演选路：</b>所有 ' + active + ' 位活跃专家（最多 ' + mx + ' 行）≤128 行 → 走 block 路径，块内用 <b>flat</b>（块内 bsz ≤ 320）。<br>' +
+        '每个专家 c 行 → ceil(c/16) 个 16 行 job：' + one + ' 位是 1–16 行的单 job，' + many + ' 位是 17–128 行的多 job；平均 ' + (bsz * TOPK / E).toFixed(2) + ' 行/专家。' +
+        'flat 的权重按 job 各解码一遍，decode 时每专家通常只有 1 个 job，重点是读满带宽。';
     }
   }
   rng.addEventListener('input', function () { paint(+rng.value); });

@@ -49,7 +49,7 @@
   <div class="rail" id="rail">
     <button class="tab" data-s="0"><span class="tn">1</span>输入旋转</button>
     <button class="tab" data-s="1"><span class="tn">2</span>Gate / Up GEMM</button>
-    <button class="tab" data-s="2"><span class="tn">3</span>had_guad 融合</button>
+    <button class="tab" data-s="2"><span class="tn">3</span>guad 融合</button>
     <button class="tab" data-s="3"><span class="tn">4</span>Down GEMM</button>
     <button class="tab" data-s="4"><span class="tn">5</span>输出旋转 &amp; 加权</button>
   </div>
@@ -70,7 +70,7 @@
       <div class="node u" data-n="4"><b>inter_u</b>c × I</div>
     </div>
     <span class="arr">→</span>
-    <div class="node" data-n="5"><b>had_guad</b>svh H → act× → suh H</div>
+    <div class="node" data-n="5"><b>guad</b>svh H → act× → suh H</div>
     <span class="arr">→</span>
     <div class="node g" data-n="5"><b>inter_g′</b>c × I（down 输入）</div>
     <span class="arr">→</span>
@@ -89,7 +89,7 @@
     <span class="k">② 两次 GEMM。</span><code>state_g · W_gate</code> 与 <code>state_u · W_up</code>：M = 该专家的行数 c，K = H，N = I。这一步就是第一篇里的 EXL3 GEMM——在 tile 内用 trellis 码本现场解码权重，两边各做 128 块旋转（旋转已折进输入侧的 <code>suh</code> 与输出侧的 <code>svh</code>），结果先落在 fp16 的 <code>inter_g</code>、<code>inter_u</code>（c × I）。
   </div>
   <div class="desc" data-d="2" hidden>
-    <span class="k">③ 一次融合操作做完五件事。</span><code>had_guad</code> 的每个 warp 每次处理 128 个通道：先对 gate 的输出做 Hadamard 并乘 <code>svh_gate</code>，对 up 的输出做 Hadamard 并乘 <code>svh_up</code>；接着做激活并相乘（SiLU / GELU / ReLU² / 带 softcap 的变体等）；最后直接乘上 down 投影的输入 <code>suh</code> 并再做一次 128 点 Hadamard，把结果写回 <code>inter_g</code>。于是「两个输出旋转 + 激活 × 门控 + 下一个投影的输入旋转」全部在这一个读写周期里完成。
+    <span class="k">③ 一次融合操作做完五件事。</span><code>guad</code> 的每个 warp 每次处理 128 个通道：先对 gate 的输出做 Hadamard 并乘 <code>svh_gate</code>，对 up 的输出做 Hadamard 并乘 <code>svh_up</code>；接着做激活并相乘（SiLU / GELU / ReLU² / 带 softcap 的变体等）；最后直接乘上 down 投影的输入 <code>suh</code> 并再做一次 128 点 Hadamard，把结果写回 <code>inter_g</code>。于是「两个输出旋转 + 激活 × 门控 + 下一个投影的输入旋转」全部在这一个读写周期里完成。
   </div>
   <div class="desc" data-d="3" hidden>
     <span class="k">④ 第三次 GEMM。</span><code>inter_g′ · W_down</code>：M = c，K = I，N = H，输出落到 <code>state_g</code>。I 在模型里会补到 128 的倍数（<code>intermediate_size_padded</code>），所以每一行都能按 128 块完整地做旋转与解码。
