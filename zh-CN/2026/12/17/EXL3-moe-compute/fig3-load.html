@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>专家负载随批量变化</title>
+<title>路由与专家负载：token 发到哪些专家、各带多少权重</title>
 <style>
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:transparent}
@@ -17,7 +17,7 @@
   }
   body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
   .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
-  .head{display:flex; flex-direction:column; gap:10px; margin-bottom:10px}
+  .head{display:flex; flex-direction:column; gap:10px; margin-bottom:4px}
   .slider{display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-2)}
   .slider input[type=range]{flex:1 1 180px; min-width:150px; accent-color:var(--accent)}
   .bsz{font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:600; min-width:92px; white-space:nowrap}
@@ -25,24 +25,51 @@
   .qb{font-family:var(--mono); font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer}
   .qb:hover{border-color:var(--accent); color:var(--accent)}
   .qb.on{background:var(--accent); border-color:var(--accent); color:#fff}
-  .chart{border:1px solid var(--line); border-radius:12px; background:var(--paper); padding:12px 12px 8px}
-  .bars{display:grid; grid-template-columns:repeat(128,1fr); gap:1px; align-items:end; height:112px}
-  .bar{width:100%; min-height:1px; border-radius:2px 2px 0 0; background:var(--cell); transition:height .25s ease, background .25s}
-  .bar.m16{background:#a9d3cd}
-  .bar.m32{background:var(--accent)}
-  .bar.m64{background:var(--amber)}
-  .bar.recon{background:var(--slate)}
-  .axis{display:flex; justify-content:space-between; font-family:var(--mono); font-size:10.5px; color:var(--ink-3); margin-top:5px}
-  .legend{display:flex; gap:6px 14px; flex-wrap:wrap; font-size:11.5px; color:var(--ink-3); margin-top:8px; justify-content:center}
+  .panel{border:1px solid var(--line); border-radius:12px; background:var(--paper); padding:12px 12px 10px; margin-top:10px}
+  .ph{display:flex; align-items:baseline; gap:4px 10px; flex-wrap:wrap; margin-bottom:8px}
+  .ph b{font-family:var(--sans); font-size:12.5px; color:var(--ink); font-weight:600}
+  .ph .sub{font-family:var(--sans); font-size:11.5px; color:var(--ink-3); line-height:1.55}
+  .sample{display:flex; flex-direction:column; gap:5px}
+  .route-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:3px 0}
+  .tcard{flex:0 0 auto; display:flex; flex-direction:column; align-items:flex-start; padding:4px 9px; border-radius:8px; background:var(--bg); border:1px solid var(--line); line-height:1.35}
+  .tcard b{font-family:var(--mono); font-size:12px; color:var(--ink); font-weight:600}
+  .tcard span{font-family:var(--sans); font-size:10.5px; color:var(--ink-3)}
+  .rarr{flex:0 0 auto; font-family:var(--mono); font-size:13px; color:var(--ink-3); text-align:center; line-height:1.2}
+  .rarr span{display:block; font-size:9.5px; color:var(--ink-3)}
+  .echips{display:flex; flex-wrap:wrap; gap:4px; flex:1 1 320px; min-width:0}
+  .ec{display:inline-flex; flex-direction:column; align-items:center; min-width:48px; padding:3px 6px; border-radius:7px; background:var(--accent-wash); border:1px solid var(--accent-soft); line-height:1.25}
+  .ec b{font-family:var(--mono); font-size:11px; color:var(--accent); font-weight:600}
+  .ec i{font-style:normal; font-family:var(--mono); font-size:10px; color:var(--ink-2)}
+  .snote{font-family:var(--sans); font-size:11px; color:var(--ink-3); margin-top:6px; line-height:1.65}
+  .xgrid{display:grid; grid-template-columns:repeat(16,minmax(0,1fr)); gap:3px}
+  .xcell{border-radius:5px; padding:3px 1px 2px; background:var(--cell); text-align:center; line-height:1.15; min-width:0}
+  .xcell .eid{display:block; font-family:var(--mono); font-size:9px; color:var(--ink-3); white-space:nowrap; line-height:1.25}
+  .xcell .cnt{display:block; font-family:var(--mono); font-size:11px; font-weight:600; color:var(--ink-2); line-height:1.3}
+  .xcell.m16{background:#a9d3cd}
+  .xcell.m32{background:var(--accent)}
+  .xcell.m64{background:var(--amber)}
+  .xcell.recon{background:var(--slate)}
+  .xcell.m16 .eid{color:var(--ink-2); opacity:.85}
+  .xcell.m16 .cnt{color:var(--ink)}
+  .xcell.m32 .eid, .xcell.m64 .eid, .xcell.recon .eid{color:#fff; opacity:.78}
+  .xcell.m32 .cnt, .xcell.m64 .cnt, .xcell.recon .cnt{color:#fff}
+  .legend{display:flex; gap:5px 14px; flex-wrap:wrap; font-size:11.5px; color:var(--ink-3); margin-top:9px; justify-content:center}
   .lg{display:inline-flex; align-items:center; gap:5px}
   .sw{display:inline-block; width:10px; height:10px; border-radius:2px}
-  .sw.a{background:#a9d3cd}.sw.b{background:var(--accent)}.sw.c{background:var(--amber)}.sw.d{background:var(--slate)}.sw.e{background:var(--cell)}
+  .sw.a{background:#a9d3cd}.sw.b{background:var(--accent)}.sw.c{background:var(--amber)}.sw.d{background:var(--slate)}.sw.e{background:var(--cell); box-shadow:inset 0 0 0 1px var(--line)}
   .read{font-family:var(--mono); font-size:12px; line-height:1.95; color:var(--ink-2); background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; overflow-x:auto; white-space:nowrap}
   .read .k{color:var(--ink-3)}
   .read .v{color:var(--accent); font-weight:500}
   .tier{font-family:var(--sans); font-size:12px; color:var(--ink-2); line-height:1.75; background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px}
   .tier b{color:var(--ink)}
   .tier .tag{display:inline-block; font-family:var(--mono); font-size:11px; padding:2px 7px; border-radius:6px; background:var(--accent-wash); color:var(--accent); margin-right:4px}
+  @media (max-width:560px){
+    .widget{padding:12px 10px 10px}
+    .rarr{display:none}
+    .echips{flex-basis:100%}
+    .ec{min-width:44px; padding:3px 5px}
+    .xgrid{grid-template-columns:repeat(8,minmax(0,1fr))}
+  }
 </style>
 </head>
 <body>
@@ -60,17 +87,31 @@
       <button class="qb" data-i="12">4096</button>
     </div>
   </div>
-  <div class="chart">
-    <div class="bars" id="bars"></div>
-    <div class="axis"><span>专家 e0</span><span>每个专家分到的行数（128 个专家，top-k = 8）</span><span>e127</span></div>
+
+  <div class="panel">
+    <div class="ph">
+      <b>① 路由：每个 token 发往 8 个专家</b>
+      <span class="sub">左侧卡片 = token（输入）；右侧每个徽章上 = 专家编号 e#，下 = 路由权重 w。同一行 8 个权重之和为 1。</span>
+    </div>
+    <div class="sample" id="sample"></div>
+    <div class="snote" id="snote"></div>
   </div>
-  <div class="legend">
-    <span class="lg"><span class="sw e"></span>0 行</span>
-    <span class="lg"><span class="sw a"></span>1–16 行 → m_tile 16</span>
-    <span class="lg"><span class="sw b"></span>17–32 → m_tile 32</span>
-    <span class="lg"><span class="sw c"></span>33–128 行 → m_tile 64</span>
-    <span class="lg"><span class="sw d"></span>&gt;128 行 → BatchRecon</span>
+
+  <div class="panel">
+    <div class="ph">
+      <b>② 汇总：每个专家收到多少行</b>
+      <span class="sub">128 格 = 128 位专家（e0 … e127），格内数字 = 分到该专家的 token 行数，即该专家的 assignment 数。</span>
+    </div>
+    <div class="xgrid" id="xgrid"></div>
+    <div class="legend">
+      <span class="lg"><span class="sw e"></span>0 行</span>
+      <span class="lg"><span class="sw a"></span>1–16 行 → m_tile 16</span>
+      <span class="lg"><span class="sw b"></span>17–32 → m_tile 32</span>
+      <span class="lg"><span class="sw c"></span>33–128 行 → m_tile 64</span>
+      <span class="lg"><span class="sw d"></span>&gt;128 行 → BatchRecon</span>
+    </div>
   </div>
+
   <div class="read" id="read"></div>
   <div class="tier" id="tier"></div>
 </div>
@@ -78,9 +119,19 @@
 (function () {
   var BSZ = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
   var E = 128, TOPK = 8;
-  var bars = document.getElementById('bars'), barEls = [];
-  for (var e = 0; e < E; e++) { var b = document.createElement('div'); b.className = 'bar'; bars.appendChild(b); barEls.push(b); }
-  var rng = document.getElementById('rng'), bszTxt = document.getElementById('bszTxt'), read = document.getElementById('read'), tierEl = document.getElementById('tier');
+  var grid = document.getElementById('xgrid'), cellEls = [], cntEls = [];
+  for (var e = 0; e < E; e++) {
+    var c = document.createElement('div');
+    c.className = 'xcell';
+    var id = document.createElement('span'); id.className = 'eid'; id.textContent = 'e' + e;
+    var n = document.createElement('span'); n.className = 'cnt'; n.textContent = '0';
+    c.appendChild(id); c.appendChild(n);
+    grid.appendChild(c);
+    cellEls.push(c); cntEls.push(n);
+  }
+  var rng = document.getElementById('rng'), bszTxt = document.getElementById('bszTxt');
+  var sampleEl = document.getElementById('sample'), snoteEl = document.getElementById('snote');
+  var read = document.getElementById('read'), tierEl = document.getElementById('tier');
   var quick = [].slice.call(document.querySelectorAll('.qb'));
 
   function mulberry32(a) {
@@ -91,36 +142,64 @@
       return ((t ^ t >>> 14) >>> 0) / 4294967296;
     };
   }
-  function countsFor(bsz) {
-    var cnt = new Array(E).fill(0);
+  function simulate(bsz) {
+    var cnt = new Array(E).fill(0), sample = [];
     var rnd = mulberry32(0x51ED270B ^ Math.imul(bsz, 2654435761));
     var pool = new Array(E);
     for (var t = 0; t < bsz; t++) {
       for (var i = 0; i < E; i++) pool[i] = i;
+      var picks = [], sum = 0;
       for (var j = 0; j < TOPK; j++) {
         var k = j + Math.floor(rnd() * (E - j));
         var tmp = pool[j]; pool[j] = pool[k]; pool[k] = tmp;
-        cnt[pool[j]]++;
+        var e = pool[j]; cnt[e]++;
+        var raw = -Math.log(1 - rnd());
+        if (!(raw > 0)) raw = 1e-6;
+        picks.push({ e: e, w: raw }); sum += raw;
+      }
+      if (t < 4) {
+        picks.forEach(function (p) { p.w = p.w / sum; });
+        picks.sort(function (a, b) { return b.w - a.w; });
+        sample.push(picks);
       }
     }
-    return cnt;
+    return { cnt: cnt, sample: sample };
   }
+
   function paint(idx) {
     var bsz = BSZ[idx];
     rng.value = idx;
     quick.forEach(function (q) { q.classList.toggle('on', +q.dataset.i === idx); });
-    var cnt = countsFor(bsz), mx = 1, mn = 1e9, active = 0;
+    var res = simulate(bsz), cnt = res.cnt;
+    var mx = 1, mn = 1e9, active = 0;
     cnt.forEach(function (c) { if (c > mx) mx = c; if (c < mn) mn = c; if (c > 0) active++; });
+
+    var html = '';
+    res.sample.forEach(function (picks, ti) {
+      html += '<div class="route-row">' +
+        '<div class="tcard"><b>token t' + ti + '</b><span>输入 x（1×H）</span></div>' +
+        '<div class="rarr">→<span>top-8</span></div><div class="echips">';
+      picks.forEach(function (p) {
+        html += '<span class="ec" title="token t' + ti + ' → 专家 e' + p.e + '，路由权重 ' + p.w.toFixed(3) + '">' +
+          '<b>e' + p.e + '</b><i>w ' + p.w.toFixed(3) + '</i></span>';
+      });
+      html += '</div></div>';
+    });
+    sampleEl.innerHTML = html;
+    snoteEl.textContent = '示意只展示前 ' + res.sample.length + ' 个 token；本批共 ' + bsz + ' 个 token，A = ' + bsz + ' × ' + TOPK + ' = ' + (bsz * TOPK) + ' 个 (token, 专家) 对。';
+
     var t16 = 0, t32 = 0, t64 = 0, tre = 0;
     cnt.forEach(function (c, i) {
-      var cls = 'bar';
+      var cls = 'xcell';
       if (c > 128) { cls += ' recon'; tre++; }
       else if (c > 32) { cls += ' m64'; t64++; }
       else if (c > 16) { cls += ' m32'; t32++; }
       else if (c > 0) { cls += ' m16'; t16++; }
-      barEls[i].className = cls;
-      barEls[i].style.height = c === 0 ? '1px' : Math.max(3, Math.round(c / mx * 106)) + 'px';
+      cellEls[i].className = cls;
+      cellEls[i].title = '专家 e' + i + '：' + c + ' 行';
+      cntEls[i].textContent = String(c);
     });
+
     bszTxt.textContent = 'bsz = ' + bsz;
     read.innerHTML =
       '<div><span class="k">bsz </span>= <span class="v">' + bsz + '</span>　｜　<span class="k">assignment 数 A = bsz·top-k </span>= <span class="v">' + (bsz * TOPK) + '</span></div>' +
