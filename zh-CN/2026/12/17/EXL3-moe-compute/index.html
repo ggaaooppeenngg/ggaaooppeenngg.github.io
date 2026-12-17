@@ -29,7 +29,7 @@
 <meta property="og:description" content="第一篇文章拆开了一个专家的权重如何解码与旋转；这一篇看 MoE 如何决定请哪些专家、怎样把不均匀的 (token, 专家) 对重新排成整齐的行，以及小批量 decode 与大批量 prefill 为什么走两条不同的内核路径。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-17T01:35:00.000Z">
-<meta property="article:modified_time" content="2026-12-17T04:02:46.298Z">
+<meta property="article:modified_time" content="2026-12-17T06:13:48.383Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="Inference">
 <meta property="article:tag" content="MoE">
@@ -123,7 +123,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%BC%95%E5%AD%90%EF%BC%9AMoE-%E5%B1%82%E9%87%8C%EF%BC%8C%E4%B8%80%E4%B8%AA-token-%E4%BC%9A%E7%BB%8F%E8%BF%87%E8%B0%81"><span class="nav-number">1.</span> <span class="nav-text">1. 引子：MoE 层里，一个 token 会经过谁</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%85%88%E5%A4%8D%E4%B9%A0%EF%BC%9AEXL3-%E9%87%8C%EF%BC%8C%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7"><span class="nav-number">2.</span> <span class="nav-text">2. 先复习：EXL3 里，一个专家长什么样</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E8%B7%AF%E7%94%B1%EF%BC%9A%E5%86%B3%E5%AE%9A%E6%AF%8F%E4%B8%AA-token-%E5%8E%BB%E6%89%BE%E8%B0%81"><span class="nav-number">3.</span> <span class="nav-text">3. 路由：决定每个 token 去找谁</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E6%8A%8A-token-expert-%E5%8F%98%E6%88%90%E8%A1%8C%EF%BC%9A%E6%8E%92%E5%BA%8F%E3%80%81%E8%AE%A1%E6%95%B0%E4%B8%8E%E8%B4%9F%E8%BD%BD"><span class="nav-number">4.</span> <span class="nav-text">4. 把 (token, expert) 变成行：排序、计数与负载</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E6%91%8A%E5%B9%B3%E4%B8%8E%E6%8E%92%E5%BA%8F"><span class="nav-number">4.1.</span> <span class="nav-text">4.1 摊平与排序</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E8%A1%8C%E6%95%B0%E6%9C%89%E5%A4%9A%E4%B8%8D%E5%9D%87%E5%8C%80"><span class="nav-number">4.2.</span> <span class="nav-text">4.2 行数有多不均匀</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E7%9A%84%E5%86%85%E9%83%A8%EF%BC%9A%E4%B8%89%E6%AC%A1-GEMM-%E4%B8%8E%E5%9B%9B%E6%AE%B5-Hadamard"><span class="nav-number">5.</span> <span class="nav-text">5. 一个专家的内部：三次 GEMM 与四段 Hadamard</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%B0%8F%E6%89%B9%E9%87%8F-decode%EF%BC%9A%E5%8D%8F%E4%BD%9C%E5%86%85%E6%A0%B8%E6%80%8E%E6%A0%B7%E6%8A%8A%E5%B0%91%E6%95%B0%E4%B8%93%E5%AE%B6%E9%93%BA%E6%BB%A1-GPU"><span class="nav-number">6.</span> <span class="nav-text">6. 小批量 decode：协作内核怎样把少数专家铺满 GPU</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%8A%8A-slot-%E6%8A%98%E6%88%90-run"><span class="nav-number">6.1.</span> <span class="nav-text">6.1 把 slot 折成 run</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%B8%89%E4%B8%AA%E5%80%BC%E5%BE%97%E8%AE%B0%E4%BD%8F%E7%9A%84%E7%BB%86%E8%8A%82"><span class="nav-number">6.2.</span> <span class="nav-text">6.2 三个值得记住的细节</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E5%A4%A7%E6%89%B9%E9%87%8F-prefill%EF%BC%9A%E5%88%86%E7%BB%84%E8%9E%8D%E5%90%88%E5%86%85%E6%A0%B8%E4%B8%8E%E8%A1%8C%E6%95%B0%E5%88%86%E6%A1%A3"><span class="nav-number">7.</span> <span class="nav-text">7. 大批量 prefill：分组融合内核与行数分档</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E8%A1%8C%E6%95%B0%E5%88%86%E6%A1%A3"><span class="nav-number">7.1.</span> <span class="nav-text">7.1 行数分档</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E7%BD%91%E6%A0%BC%EF%BC%9A%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E7%BB%84%E8%B4%9F%E8%B4%A3%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6"><span class="nav-number">7.2.</span> <span class="nav-text">7.2 网格：一个专家组负责一个专家</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E5%8A%A8%E6%80%81%E7%A5%A8%E6%8D%AE%E8%B0%83%E5%BA%A6%E4%B8%8E%E3%80%8C%E6%9C%80%E5%A4%A7%E8%80%85%E4%BC%98%E5%85%88%E3%80%8D"><span class="nav-number">7.3.</span> <span class="nav-text">7.3 动态票据调度与「最大者优先」</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E8%BE%93%E5%87%BA%E7%9A%84%E7%A1%AE%E5%AE%9A%E6%80%A7%EF%BC%9Aslot-%E7%BC%93%E5%86%B2-gather"><span class="nav-number">7.4.</span> <span class="nav-text">7.4 输出的确定性：slot 缓冲 + gather</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%85%B1%E4%BA%AB%E4%B8%93%E5%AE%B6%E3%80%81%E5%B9%B6%E8%A1%8C%E4%B8%8E-offload%EF%BC%9A%E5%B7%A5%E7%A8%8B%E4%B8%8A%E7%9A%84%E5%85%B6%E4%BD%99%E5%88%86%E6%94%AF"><span class="nav-number">8.</span> <span class="nav-text">8. 共享专家、并行与 offload：工程上的其余分支</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E6%8A%8A%E6%95%B0%E5%AD%97%E6%94%BE%E8%BF%9B%E5%8E%BB%EF%BC%9Adecode-%E4%B8%8E-prefill-%E7%9A%84%E4%B8%80%E7%AC%94%E8%B4%A6"><span class="nav-number">9.</span> <span class="nav-text">9. 把数字放进去：decode 与 prefill 的一笔账</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E6%94%B6%E6%9D%9F%EF%BC%9A%E5%90%8C%E4%B8%80%E5%A5%97%E8%A7%A3%E7%A0%81%EF%BC%8C%E4%B8%A4%E7%A7%8D%E8%B0%83%E5%BA%A6"><span class="nav-number">10.</span> <span class="nav-text">10. 收束：同一套解码，两种调度</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%BC%95%E5%AD%90%EF%BC%9AMoE-%E5%B1%82%E9%87%8C%EF%BC%8C%E4%B8%80%E4%B8%AA-token-%E4%BC%9A%E7%BB%8F%E8%BF%87%E8%B0%81"><span class="nav-number">1.</span> <span class="nav-text">1. 引子：MoE 层里，一个 token 会经过谁</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%85%88%E5%A4%8D%E4%B9%A0%EF%BC%9AEXL3-%E9%87%8C%EF%BC%8C%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E9%95%BF%E4%BB%80%E4%B9%88%E6%A0%B7"><span class="nav-number">2.</span> <span class="nav-text">2. 先复习：EXL3 里，一个专家长什么样</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E8%B7%AF%E7%94%B1%EF%BC%9A%E5%86%B3%E5%AE%9A%E6%AF%8F%E4%B8%AA-token-%E5%8E%BB%E6%89%BE%E8%B0%81"><span class="nav-number">3.</span> <span class="nav-text">3. 路由：决定每个 token 去找谁</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E6%8A%8A-token-expert-%E5%8F%98%E6%88%90%E8%A1%8C%EF%BC%9A%E6%8E%92%E5%BA%8F%E3%80%81%E8%AE%A1%E6%95%B0%E4%B8%8E%E8%B4%9F%E8%BD%BD"><span class="nav-number">4.</span> <span class="nav-text">4. 把 (token, expert) 变成行：排序、计数与负载</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E6%91%8A%E5%B9%B3%E4%B8%8E%E6%8E%92%E5%BA%8F"><span class="nav-number">4.1.</span> <span class="nav-text">4.1 摊平与排序</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E8%A1%8C%E6%95%B0%E6%9C%89%E5%A4%9A%E4%B8%8D%E5%9D%87%E5%8C%80"><span class="nav-number">4.2.</span> <span class="nav-text">4.2 行数有多不均匀</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E7%9A%84%E5%86%85%E9%83%A8%EF%BC%9A%E4%B8%89%E6%AC%A1-GEMM-%E4%B8%8E%E5%9B%9B%E6%AE%B5-Hadamard"><span class="nav-number">5.</span> <span class="nav-text">5. 一个专家的内部：三次 GEMM 与四段 Hadamard</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%B0%8F%E6%89%B9%E9%87%8F-decode%EF%BC%9A%E5%8D%8F%E4%BD%9C%E5%86%85%E6%A0%B8%E6%80%8E%E6%A0%B7%E6%8A%8A%E5%B0%91%E6%95%B0%E4%B8%93%E5%AE%B6%E9%93%BA%E6%BB%A1-GPU"><span class="nav-number">6.</span> <span class="nav-text">6. 小批量 decode：协作内核怎样把少数专家铺满 GPU</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%8A%8A-slot-%E6%8A%98%E6%88%90-run"><span class="nav-number">6.1.</span> <span class="nav-text">6.1 把 slot 折成 run</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%B8%89%E4%B8%AA%E5%80%BC%E5%BE%97%E8%AE%B0%E4%BD%8F%E7%9A%84%E7%BB%86%E8%8A%82"><span class="nav-number">6.2.</span> <span class="nav-text">6.2 三个值得记住的细节</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E5%A4%A7%E6%89%B9%E9%87%8F-prefill%EF%BC%9A%E5%88%86%E7%BB%84%E8%9E%8D%E5%90%88%E5%86%85%E6%A0%B8%E4%B8%8E%E8%A1%8C%E6%95%B0%E5%88%86%E6%A1%A3"><span class="nav-number">7.</span> <span class="nav-text">7. 大批量 prefill：分组融合内核与行数分档</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E8%A1%8C%E6%95%B0%E5%88%86%E6%A1%A3"><span class="nav-number">7.1.</span> <span class="nav-text">7.1 行数分档</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E7%BD%91%E6%A0%BC%EF%BC%9A%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6%E7%BB%84%E8%B4%9F%E8%B4%A3%E4%B8%80%E4%B8%AA%E4%B8%93%E5%AE%B6"><span class="nav-number">7.2.</span> <span class="nav-text">7.2 网格：一个专家组负责一个专家</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E5%8A%A8%E6%80%81%E7%A5%A8%E6%8D%AE%E8%B0%83%E5%BA%A6%E4%B8%8E%E3%80%8C%E6%9C%80%E5%A4%A7%E8%80%85%E4%BC%98%E5%85%88%E3%80%8D"><span class="nav-number">7.3.</span> <span class="nav-text">7.3 动态票据调度与「最大者优先」</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E8%BE%93%E5%87%BA%E7%9A%84%E7%A1%AE%E5%AE%9A%E6%80%A7%EF%BC%9Aslot-%E7%BC%93%E5%86%B2-gather"><span class="nav-number">7.4.</span> <span class="nav-text">7.4 输出的确定性：slot 缓冲 + gather</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%85%B1%E4%BA%AB%E4%B8%93%E5%AE%B6%E3%80%81%E5%B9%B6%E8%A1%8C%E4%B8%8E-offload%EF%BC%9A%E5%B7%A5%E7%A8%8B%E4%B8%8A%E7%9A%84%E5%85%B6%E4%BD%99%E5%88%86%E6%94%AF"><span class="nav-number">8.</span> <span class="nav-text">8. 共享专家、并行与 offload：工程上的其余分支</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E5%8F%A6%E4%B8%80%E5%A5%97%E7%8E%B0%E5%BD%B9%E5%AE%9E%E7%8E%B0%EF%BC%9Axmoe-%E7%9A%84-flat-%E4%B8%8E-DOF"><span class="nav-number">9.</span> <span class="nav-text">9. 另一套现役实现：xmoe 的 flat 与 DOF</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E3%80%8Cdecode-once%E3%80%8D%E7%9A%84%E7%B2%92%E5%BA%A6%E6%98%AF%E6%A0%B8%E5%BF%83%E5%B7%AE%E5%88%AB"><span class="nav-number">9.1.</span> <span class="nav-text">9.1 「decode once」的粒度是核心差别</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E7%B2%BE%E5%BA%A6%E8%B7%AF%E5%BE%84%EF%BC%9Afp16-%E4%B8%8E-int8-W8A8"><span class="nav-number">9.2.</span> <span class="nav-text">9.2 精度路径：fp16 与 int8 W8A8</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-%E5%90%8C%E6%AD%A5%E4%B8%8E-CUDA-graph-%E5%85%BC%E5%AE%B9%E6%80%A7"><span class="nav-number">9.3.</span> <span class="nav-text">9.3 同步与 CUDA graph 兼容性</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E8%BE%93%E5%87%BA%E4%B8%8E%E7%BC%93%E5%86%B2"><span class="nav-number">9.4.</span> <span class="nav-text">9.4 输出与缓冲</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-5-%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E9%80%89%E8%B0%81"><span class="nav-number">9.5.</span> <span class="nav-text">9.5 什么时候选谁</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E6%8A%8A%E6%95%B0%E5%AD%97%E6%94%BE%E8%BF%9B%E5%8E%BB%EF%BC%9Adecode-%E4%B8%8E-prefill-%E7%9A%84%E4%B8%80%E7%AC%94%E8%B4%A6"><span class="nav-number">10.</span> <span class="nav-text">10. 把数字放进去：decode 与 prefill 的一笔账</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E6%94%B6%E6%9D%9F%EF%BC%9A%E5%90%8C%E4%B8%80%E5%A5%97%E8%A7%A3%E7%A0%81%EF%BC%8C%E4%B8%A4%E7%A7%8D%E8%B0%83%E5%BA%A6"><span class="nav-number">11.</span> <span class="nav-text">11. 收束：同一套解码，两种调度</span></a></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -216,7 +216,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-17 09:35:00 / 修改时间：12:02:46" itemprop="dateCreated datePublished" datetime="2026-12-17T09:35:00+08:00">2026-12-17</time>
+      <time title="创建时间：2026-12-17 09:35:00 / 修改时间：14:13:48" itemprop="dateCreated datePublished" datetime="2026-12-17T09:35:00+08:00">2026-12-17</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -266,9 +266,9 @@
 <li>§3 Router 怎么选、有哪些流派；</li>
 <li>§4 选完之后，如何把 (token, expert) 重排成行，负载又如何分布；</li>
 <li>§5 一个专家内部的三次 GEMM 与四段 Hadamard；</li>
-<li>§6–§7 decode 与 prefill 两条内核路径；</li>
+<li>§6–§7 decode 与 prefill 的两条上游内核路径，§9 再看部署版 xmoe 的 flat / DOF 分工；</li>
 <li>§8 共享专家、并行与 CPU offload；</li>
-<li>§9 把数字放进去，算一笔 decode 与 prefill 的账。</li>
+<li>§10 把数字放进去，算一笔 decode 与 prefill 的账。</li>
 </ul>
 <h2 id="2-先复习：EXL3-里，一个专家长什么样">2. 先复习：EXL3 里，一个专家长什么样</h2>
 <p>EXL3 没有为 MoE 发明新的权重格式。打开一个量化后的 MoE 模型，每个专家就是三个普通的 EXL3 线性层，名字通常形如</p>
@@ -456,7 +456,7 @@ M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">�
 </ol>
 <p>这解释了为什么 MoE 内核虽然按专家分支，却不需要在每个专家上重写旋转：<strong>每个投影的 <code>suh</code>/<code>svh</code> 都按专家自己的指针取，旋转的 128 点蝶形仍由 warp 内 4 点蝶形 + 跨 lane shuffle 完成，与稠密 EXL3 层是完全一样的代码。</strong></p>
 <h2 id="6-小批量-decode：协作内核怎样把少数专家铺满-GPU">6. 小批量 decode：协作内核怎样把少数专家铺满 GPU</h2>
-<p>decode 时 bsz 通常是个位数到几十。此时<strong>数学上几乎没有计算量</strong>——bsz = 1、<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mn>8</mn></mrow><annotation encoding="application/x-tex">k = 8</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span> 时一个 MoE 层只有 8 个 1 行的 MLP（约 75 MFLOP，§9 细算）——时间几乎全花在把 8 个专家的权重从显存读出来，并且要尽量用满所有 SM 的内存带宽。</p>
+<p>decode 时 bsz 通常是个位数到几十。此时<strong>数学上几乎没有计算量</strong>——bsz = 1、<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mn>8</mn></mrow><annotation encoding="application/x-tex">k = 8</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span> 时一个 MoE 层只有 8 个 1 行的 MLP（约 75 MFLOP，§10 细算）——时间几乎全花在把 8 个专家的权重从显存读出来，并且要尽量用满所有 SM 的内存带宽。</p>
 <p>代码在 <code>bsz ≤ _bszn_max</code> 时走专门的<strong>协作式 decode 路径</strong>，其中</p>
 <p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mtext>_bszn_max</mtext><mo>=</mo><mi>min</mi><mo>⁡</mo><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">(</mo><mtext>DECODE_MAX_BSZ</mtext><mo separator="true">,</mo><mtext>  </mtext><mo stretchy="false">⌊</mo><mn>256</mn><mi mathvariant="normal">/</mi><mi>k</mi><mo stretchy="false">⌋</mo><mo fence="false" stretchy="true" minsize="1.2em" maxsize="1.2em">)</mo></mrow><annotation encoding="application/x-tex">\text{\_bszn\_max} = \min\big(\text{DECODE\_MAX\_BSZ},\; \lfloor 256 / k \rfloor\big)
 </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1.0044em;vertical-align:-0.31em;"></span><span class="mord text"><span class="mord">_bszn_max</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.2em;vertical-align:-0.35em;"></span><span class="mop">min</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="delimsizing size1">(</span></span><span class="mord text"><span class="mord">DECODE_MAX_BSZ</span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mopen">⌊</span><span class="mord">256/</span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mclose">⌋</span><span class="mord"><span class="delimsizing size1">)</span></span></span></span></span></span></p>
@@ -535,7 +535,123 @@ M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">�
 </ul>
 <p><strong>张量并行与专家分片。</strong> MoE 层的专家可以按 GPU 切开：每个 rank 只持有本地专家子集，路由阶段把本地专家的偏移算进去，不在本地的 assignment 变成哨兵 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0576em;">E</span></span></span></span>，融合内核与 gather 会自动跳过；每层最后再通过 collective 把各 rank 的部分输出汇总。路由本身要么每个 rank 用确定性内核各算一遍并逐位一致，要么由路由 rank 广播。专家并行下，一个 token 在本 rank 可能一个活跃 slot 都没有：协作内核的 Kernel B 专门检查这种「空行」，给它写上共享专家项（若有）或零，而不是留下一行未初始化内存。</p>
 <p><strong>CPU offload。</strong> 专家权重可以放在主机内存里，由一组 CPU 内核处理（<code>cpu/moe_mul1*</code> 覆盖 AVX2、AVX-512、VNNI、VBMI 等指令集）；prefill 时把需要的专家暂存回 GPU，<code>moe_unswizzle</code> 内核把 CPU 侧为带状访问重排过的 tile 布局还原成 GPU 要的原生布局。这条路径要求 <code>mul1</code> 码本——这也是转换文档说「除了测试没有理由选别的码本」的原因之一。</p>
-<h2 id="9-把数字放进去：decode-与-prefill-的一笔账">9. 把数字放进去：decode 与 prefill 的一笔账</h2>
+<h2 id="9-另一套现役实现：xmoe-的-flat-与-DOF">9. 另一套现役实现：xmoe 的 flat 与 DOF</h2>
+<p>§6–§7 讲的是 exllamav3 上游的协作内核与分组 <code>exl3_moe</code>。在实际部署用的 xmoe 扩展里，真正承担现役负载的是另外两条路：<strong>flat</strong>（<code>exl3_moe_flat_kernel.cuh</code>）与 <strong>DOF</strong>（<code>exl3_dof_gemm.cu</code>，扩展 <code>xmoe_do</code>）。它们不是上游两条路的改名：判据、tile 粒度、精度与缓冲都不同。<strong>flat 为「少量行、延迟优先、要进 CUDA graph」设计；DOF 为「大量行、吞吐优先、图外整 pass 一次算完」设计</strong>。上游的 group（MT）/ by-expert 在现役占比约等于 0，只是两者都不满足时的兜底。注意这一节的内核、常量与实测数字属于 xmoe 部署分支，不要与 §6–§7 的 <code>m_tile</code>、阈值混用。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th><strong>flat</strong>（<code>exl3_moe_flat_kernel.cuh</code>）</th>
+<th><strong>DOF</strong>（<code>exl3_dof_gemm.cu</code>，<code>xmoe_do</code>）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>行档</td>
+<td>≤ <code>BLOCK_ROWS</code> / <code>XMOE_FLAT_MAX_BSZ</code>（部署 320 行），典型 13–320 行</td>
+<td>图外 &gt;128 行，典型 4096 / 8192 行 row group</td>
+</tr>
+<tr>
+<td>调用形态</td>
+<td><strong>一个 kernel 做完一整层 MoE</strong>：5 个相 + 4 个 grid barrier</td>
+<td><strong>一层 6 个 kernel</strong>：<code>k_route</code> → <code>k_gather_pairs</code> → gate+up GEMM（2 个矩阵合 1 launch）→ <code>k_guad_rows</code> → down GEMM → <code>k_d_sum</code></td>
+</tr>
+<tr>
+<td>CUDA graph</td>
+<td><strong>是</strong>（图捕获/重放、decode、drafter 都走它；无 host 回读）</td>
+<td><strong>否</strong>（eager；<code>DO_EXACT=1</code> 时一次 pass 回读一次 counts）</td>
+</tr>
+<tr>
+<td>路由</td>
+<td>Python/torch：<code>routed_pairs</code>（stable sort + <code>index_add</code>）</td>
+<td>设备端 <code>k_route</code>（1 block counting sort + job 表），不占 host</td>
+</tr>
+<tr>
+<td>分块粒度</td>
+<td><strong>job = 16 行</strong>（<code>MOE_TILESIZE_M=16</code>）；专家 c 行 → ceil(c/16) 个 job，<strong>每个 job 各自解一遍该专家的权重</strong></td>
+<td><strong>job ≤128 行</strong>（<code>width = temp_rows = 128</code>）；c 行 → ceil(c/128) 个 job；一个 job 的所有行共享一次权重解码</td>
+</tr>
+<tr>
+<td>权重 decode 复用</td>
+<td>在 k-loop 内每个 k-tile 解码给当次 16-row job 的 MMA 用；decode 算术约 40% 指令（真实形状实测）</td>
+<td><strong>decode once</strong>：一个 128 深 K-slab 的 trellis 只加载/解码一次，B 寄存器喂给该 job 所有 ≤128 行的 16-row chunk MMA；跨 item 流水线不断（无 per-item prologue）</td>
+</tr>
+<tr>
+<td>MMA 精度</td>
+<td><strong>FP16×FP16→FP32</strong> <code>mma.m16n8k16</code>；A、B 都 fp16</td>
+<td><strong>INT8×INT8→INT32</strong> <code>mma.m16n8k32 s8.s8.s32</code>（默认 S8F）；A 是 int8 + 每行每 128 列 fp32 scale；W 先按原值律解出 fp16 再 ×S（MUL1 36.78125=127/3.453125）四舍五入成 int8</td>
+</tr>
+<tr>
+<td>激活侧</td>
+<td>内层已 fp16（<code>apply</code> 每层 bf16→fp16 cast）；输入 Hadamard 在 phase 1；<code>guad</code> 是 half2（含 <code>h2exp</code>/<code>h2rcp</code> 近似的 SiLU）</td>
+<td><code>k_gather_pairs</code> 同时做 gather + 输入 Hadamard + 量化到 int8（per-row per-128-slab，absmax/127）；也能直接读引擎 MXFP8 gather 的 e4m3+UE8M0 字节（不回转 bf16）；<code>k_guad_rows</code> 做输出 Had + act + down 输入 Had + 量化成 down 的 int8 操作数</td>
+</tr>
+<tr>
+<td>split-K / 归约</td>
+<td>整个 grid 的 slice 按列分给 156 个 block，<strong>fp16 partial sum 写回 global</strong>，用 per-column lock 协议按 k 逆序串起来</td>
+<td>无 split-K：一个 item = (GEMM g, job, 128 列 N-tile) 自己把 K 走完，s32 在寄存器里按 slab 累加、fp32 scale 在 slab 间 dequant；<strong>无列锁</strong></td>
+</tr>
+<tr>
+<td>输出阶段</td>
+<td>phase 5：H128 + svh + 路由权重，<strong>fp32 <code>atomicAdd</code></strong> 进 <code>out</code>（fp32 zeros），最后 <code>output.copy_</code> 回 bf16</td>
+<td><code>k_d_sum</code>（<code>DSUM=1</code>）：每 (token, 128-seg) 一个 warp，按 <code>pair_of</code> 取该 token 的 top-k 对，逐对 H128 + 该 expert 的 svh + 权重，<strong>寄存器求和</strong>后直接写进引擎的 output（fp32/fp16/bf16，无原子、无额外 copy）</td>
+</tr>
+<tr>
+<td>并行结构</td>
+<td>grid = 156 block × 512 线程（两个 256 线程 sub_k 组）；1 block/SM；48 KiB 动态 smem + 固定 smem；4 个 grid 级 <code>group_barrier</code>（要求全 grid 常驻）</td>
+<td><strong>persistent CTA + 动态工作队列</strong>（每 item 一次 atomicAdd，描述符提前 <code>DOF_DESC=2</code> 迭代取）；256 线程/CTA、1 CTA/SM（234 regs、45 KiB smem）；grid = (SMs − <code>free_sms</code>) = <strong>144 CTA</strong>（默认留 12 个 SM 给 NCCL 集合通信）</td>
+</tr>
+<tr>
+<td>缓冲</td>
+<td><strong>每层</strong>一套 <code>_temps</code>：<code>[concurrency=19, 128, hidden 或 lanes]</code> ×2 fp16 + fp32 out → 约 56 MiB/层，40 层约 2.2 GiB</td>
+<td><strong>每 device</strong> 一套 scratch：<code>xg, xu [pairs, hidden]</code> + <code>cg, cu [pairs, lanes]</code> fp16（24576 对 ≈ 566 MiB，跨层复用）+ 路由缓冲；8-bit 操作数复用 xg/xu 的字节区</td>
+</tr>
+<tr>
+<td>配置</td>
+<td><code>VLLM_MOET_EXL3_TEMP_ROWS=128</code>、<code>VLLM_MOET_EXL3_BLOCK_ROWS=320</code>、<code>XMOE_FLAT_MAX_BSZ=320</code>、<code>XMOE_FLAT_MAX_PAIRS=2048</code>（8x→8192）、<code>XMOE_FLAT_PROFILE=8x</code>、<code>VLLM_MOET_EXL3_W2_EF=1</code>→<code>XMOE_FLAT_B_STREAM</code>、<code>XMOE_FLAT_GRID</code>、<code>XMOE_P_G/NBUF/SYNC/X2/CPOS/IMMA</code> 等</td>
+<td><code>VLLM_MOET_EXL3_DO=1</code>、<code>VLLM_MOET_EXL3_DO_PAIRS=24576</code>（top-6 下 4096 行；内核上限 512×96=49152 对 = 8192 行）、<code>VLLM_MOET_EXL3_DO_EXACT=1</code>、<code>XMOE_DOF_FREE_SMS=12</code>；<code>DO_FLAGS</code>（<code>DOF_DESC=2, DOF_DSUM=1, DOF_DEFAULT_MODE=4</code>）；<code>GATHER_E4M3/EARLY/AB_FILE</code> 是默认关的探针</td>
+</tr>
+<tr>
+<td>数值</td>
+<td>fp16 输入/中间值；split-K 间 fp16 部分和（锁序影响舍入）；half2 近似 SiLU；atomic 求和顺序 → 约 µ 级 run-to-run 噪声；与参考/group 差约 2e-4 量级</td>
+<td>S8 模式改数值：一层相对 fp16/fused 参考约 <strong>1.75% RMS</strong>（S8F 的 magic offset 另约 0.05%）；质量门靠 GSM8K；<code>DO_EXACT=0</code> 不改变数值（按容量跑）</td>
+</tr>
+<tr>
+<td>典型耗时</td>
+<td>320 行一层 <strong>1.41 ms</strong>（640 道）/ <strong>1.19 ms</strong>（512 道）；decode 52 行一步 flat 中位约 395–407 µs（rank 0）</td>
+<td>4096 行一层 <strong>2.5–2.9 ms</strong>；8192 行一层 <strong>5.1 ms</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="9-1-「decode-once」的粒度是核心差别">9.1 「decode once」的粒度是核心差别</h3>
+<p><strong>flat</strong> 一次调用里，每层虽然只有一个 kernel，但每个 16 行 job 各自走完整 K 并把权重 k-tile 解码一遍。好处是 M tile 小、延迟低，整层 5 个相都在一个 kernel 内完成，没有中间 kernel 的启动开销；坏处是<strong>同一专家的权重会按 job 重复读/解</strong>。decode 时每专家平均 3.3 行、通常只有 1 个 job，没问题；到 4096 行 prefill、一个专家平均 64 行时变成 4 个 job，权重就重复 4 次，而且每 320 行的 block 又会把同一批专家重读一遍。</p>
+<p><strong>DOF</strong> 先把整个 pass 按 expert 排好，每个 expert 的 ≤128 行做 1 个 job，再让 CTA 以 <code>(GEMM, job, 128 列 N-tile)</code> 为 item 从队列取活。<strong>一个权重 slab 对一个 job 的所有行只解一次</strong>，pipeline 又跨 item 不停，于是权重读取与解码的摊销从 flat 的 ≤16 行提升到 ≤128 行；再叠上 int8 MMA 的约 2 倍吞吐，才在 4096–8192 行时拉开 3–10 倍的差距。</p>
+<h3 id="9-2-精度路径：fp16-与-int8-W8A8">9.2 精度路径：fp16 与 int8 W8A8</h3>
+<ul>
+<li><strong>flat 保持 fp16 算术</strong>：A、B 都是 fp16，MMA 用 fp32 累加，但跨 split-K 的 global partial 是 fp16。它是 EXL3 原值的自然路径，decode 的质量路径与单卡 exllamav3 一致，每步只有加法次序级别的噪声。</li>
+<li><strong>DOF 默认 <code>DO_MODE=4</code>（S8F）</strong> 把 A 量化成 int8（每行每 128 列一个 absmax/127 scale），权重解码后再用固定码本尺度 127/3.453125 量化成 int8，走 <code>mma.m16n8k32 s8→s32</code>，每 128 深 slab 用一次 fp32 scale 还原；S8F 把 1.5×2^23 的 magic offset 折进 FFMA，每 slab 少一次 FADD。这就是「预填值变了约 1.75% RMS」的来源，质量门是 GSM8K。源码里还有 F16 / S8R / E4R 模式，但 <code>do_moe_plan</code> 只收 S8B(1) / S8F(4)。</li>
+<li>所以：<strong>flat 是质量/延迟路径，DOF 是吞吐路径</strong>。decode 走 DOF 会引入 int8 量化误差（没有 GSM8K 以外的门）且没有收益；prefill 走 flat 会因重复读专家慢一个量级。</li>
+</ul>
+<h3 id="9-3-同步与-CUDA-graph-兼容性">9.3 同步与 CUDA graph 兼容性</h3>
+<ul>
+<li><strong>flat 是图内路径</strong>：<code>routed_pairs</code> 在 torch 里无 host 回读（<code>torch.sort</code> + <code>index_add</code>，没用 <code>torch.bincount</code>），<code>exl3_moe</code> 一次调用结构固定，mask 用 <code>num_active=-1</code>，所以在 CUDA graph 捕获/重放里走同一条路。代价是：4 次 grid barrier 要求 156 个 block 全部常驻（不能与其他 kernel 并行占 SM）；一次调用还受 staging 限制（19×128 = 2432 对：320 行 top-6 = 1920 对 OK，512 行 top-6 = 3072 对就要拆两次、专家重读两遍——这是 c050 的 k7 教训）。</li>
+<li><strong>DOF 是图外路径</strong>：它需要在 host 侧知道这次 pass 的 job 与行规模（<code>DO_EXACT=1</code> 时 route 后 <code>cudaMemcpyAsync</code> 回读两个 int 并 <code>cudaStreamSynchronize</code> 一次；<code>DO_EXACT=0</code> 则按缓冲容量跑，job 表的空尾由生产者跳过）。它的 grid 是 persistent 的，不靠全 grid 屏障，而是队列 + 每 CTA 独立推进；还特意留 12 个 SM 空着，让 NCCL 的 prefill 集合通信能并行跑。</li>
+</ul>
+<h3 id="9-4-输出与缓冲">9.4 输出与缓冲</h3>
+<ul>
+<li><strong>flat</strong>：<code>out = torch.zeros(fp32)</code> → 5 相里用 <code>atomicAdd</code> 汇总 top-k 对 → <code>output.copy_(out)</code> 转 bf16。每层多 <code>zeros</code> + <code>copy_</code> 两个 kernel，并需要每层约 56 MiB 的 temp 缓冲（40 层约 2.2 GiB）。</li>
+<li><strong>DOF</strong>：<code>k_d_sum</code> 直接按 token 归并 top-k 对（寄存器求和、无原子）写进引擎的 output，省掉 zero/copy，也不需要每层 temp；scratch 是 per-device 共享的（最大 pass 有多大就长多大，24576 对约 566 MiB）。代价是它依赖 <code>pair_of</code>、<code>tok</code>、<code>row_exp</code> 这套路由缓冲（同样是 per-device 共享）。</li>
+</ul>
+<h3 id="9-5-什么时候选谁">9.5 什么时候选谁</h3>
+<p>代码里的判据就是两条：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">rows &gt; 128 &amp;&amp; !drafter &amp;&amp; !capturing &amp;&amp; DO=1 &amp;&amp; (plain 或 e4m3 prequant)  → DOF</span><br><span class="line">否则（≤128、capturing、drafter）→ block 路径 → 块内 bsz ≤ XMOE_FLAT_MAX_BSZ(320) → flat</span><br></pre></td></tr></table></figure>
+<ul>
+<li>decode / DSpark verify（13 流 × 4 = 52 行；64 流 × 4 = 256 行）/ replay-graph 批 → <strong>flat</strong>；</li>
+<li>图外 prefill（4096 / 8192 行 row group，包括 mixed step 里的 prefill 行）→ <strong>DOF</strong>；</li>
+<li>两者都不满足（<code>DO=0</code>、输入/输出不 plain、默认 env 的 128 行块）→ 才落到 group（MT）或 by-expert 兜底——这也是 group 在现役占比约等于 0 的原因。</li>
+</ul>
+<p>一句话收束这一节：<strong>§6–§7 的「小批量 slot / 大批量分组」是上游模型的骨架；在 xmoe 部署里，这两格被 flat 与 DOF 接管——前者把延迟与 CUDA graph 放第一位，权重按 16 行 job 解码；后者把权重复用（128 行/job）与 int8 吞吐放第一位，代价是数值路径改变与一次 host 同步。</strong> 上游的 group / BatchRecon 因此退成兜底。</p>
+<h2 id="10-把数字放进去：decode-与-prefill-的一笔账">10. 把数字放进去：decode 与 prefill 的一笔账</h2>
 <p>回到 §1 的 Qwen3-30B-A3B 风格配置：<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>H</mi><mo>=</mo><mn>2048</mn></mrow><annotation encoding="application/x-tex">H = 2048</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0813em;">H</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">2048</span></span></span></span>，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>I</mi><mo>=</mo><mn>768</mn></mrow><annotation encoding="application/x-tex">I = 768</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">768</span></span></span></span>，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo>=</mo><mn>128</mn></mrow><annotation encoding="application/x-tex">E = 128</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0576em;">E</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">128</span></span></span></span>，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mn>8</mn></mrow><annotation encoding="application/x-tex">k = 8</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">8</span></span></span></span>，门控 MLP，忽略共享专家与 attention。每个专家 4.72 M 权重，全层专家 604 M 权重。下表按最常见的 3 bpw 做数量级估算（忽略 scale、元数据与缓存效应）：</p>
 <table>
 <thead>
@@ -594,7 +710,7 @@ M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">�
 <li><strong>prefill 的算术强度高三个数量级</strong>：4096 个 token 把每个专家喂到平均 256 行，权重只算「单遍」时约 1365 FLOP/byte，变成算力受限。此时 M tile 的作用是让解码出的权重多乘几行：64 行 tile 比 16 行 tile 把每权重解码开销摊薄 4 倍，这就是 §7 的 32/64 行实例存在的原因。若每个 M tile 都重读一遍 B，权重流量最多变成 4 遍（约 906 MB），但那是流量的保守上界，L2 缓存与 N tile 的复用会消化一部分。</li>
 <li><strong>「专家全部活跃」不等于「计算量按专家数放大」</strong>：prefill 的计算量始终按 assignments 算（32,768 个），只是每个专家分到的行变多，可以凑成更宽的 GEMM。MoE 相对稠密模型省的仍是每 token 的激活参数（37.7 M 对 604 M）；省不掉的权重显存，靠 EXL3 的 3–4 bit 压缩来承担。</li>
 </ol>
-<h2 id="10-收束：同一套解码，两种调度">10. 收束：同一套解码，两种调度</h2>
+<h2 id="11-收束：同一套解码，两种调度">11. 收束：同一套解码，两种调度</h2>
 <p>把整篇文章压缩成三句话：</p>
 <ol>
 <li><strong>权重层没有新东西。</strong> 每个专家的 gate/up/down 仍是普通的 EXL3 Linear，用指针表寻址，仍由 128 块 Hadamard 与 trellis 码本解码；不同专家甚至可以使用不同的位宽。</li>
@@ -615,7 +731,7 @@ M834 80h400000v40h-400000z"/></svg></span></span></span><span class="vlist-s">�
 <p>回头看标题的问题——「token 该去找谁」由 router 决定，但真正决定 MoE 在 GPU 上快不快的是后面两件事：<strong>相同专家的行有没有被排到一起，以及同一个权重 tile 被多少行共享。</strong> 第一篇的码本与旋转解决了「每个权重怎么便宜地还原」，这一篇的两套内核解决「还原出来的权重如何只花一次就读给足够多的 token」。</p>
 <p>放到更大的坐标系里看：DeepSeek-V4.1-Flash（config 与 <code>inference/model.py</code> 佐证）的原生 MoE 是训练期协同设计的 MXFP4 权重 × FP8 激活（W4A8，外加一个 FP8 共享专家），NVFP4 这类原生 FP4 方案连激活也压到 4 bit（W4A4），而本文的 EXL3 是 BF16 源上的后训练量化——trellis 权重 2–3 bpw、激活保持 FP16/BF16，用表示效率换带宽和显存，代价是不走 FP4 张量核。</p>
 <hr>
-<p><strong>主要依据</strong>：turboderp-org/exllamav3 仓库的 <code>modules/block_sparse_mlp.py</code>、<code>modules/block_sparse_mlp_routing.py</code>、<code>modules/multilinear.py</code>、<code>modules/moe_batch_recon.py</code>、<code>util/backend.py</code>，以及 <code>exllamav3_ext/quant/</code> 下的 <code>exl3_moe.cu</code> / <code>exl3_moe_common.cuh</code> / <code>exl3_moe_kernel.cuh</code> / <code>exl3_moe_coop.cu</code> / <code>exl3_moe_coop_kernel.cuh</code>；转换与校准见 <code>doc/convert.md</code> 与 <code>conversion/moe_affinity.py</code>。MoE 结构对照 Shazeer 等 2017（arXiv:1701.06538）、Mixtral of Experts（arXiv:2401.04088）以及 Hugging Face transformers 的 <code>mixtral</code> / <code>qwen3_moe</code> / <code>deepseek_v3</code> 实现（路由器属性 <code>self.gate</code> 与专家 <code>gate_proj</code> 的命名差异按这些实现核对）。文中的常量、函数名与阈值均按上述源码核对；示例数字（Qwen3-30B-A3B 风格配置）为按公式计算的量级估算，不代表实测吞吐。</p>
+<p><strong>主要依据</strong>：turboderp-org/exllamav3 仓库的 <code>modules/block_sparse_mlp.py</code>、<code>modules/block_sparse_mlp_routing.py</code>、<code>modules/multilinear.py</code>、<code>modules/moe_batch_recon.py</code>、<code>util/backend.py</code>，以及 <code>exllamav3_ext/quant/</code> 下的 <code>exl3_moe.cu</code> / <code>exl3_moe_common.cuh</code> / <code>exl3_moe_kernel.cuh</code> / <code>exl3_moe_coop.cu</code> / <code>exl3_moe_coop_kernel.cuh</code>；转换与校准见 <code>doc/convert.md</code> 与 <code>conversion/moe_affinity.py</code>。MoE 结构对照 Shazeer 等 2017（arXiv:1701.06538）、Mixtral of Experts（arXiv:2401.04088）以及 Hugging Face transformers 的 <code>mixtral</code> / <code>qwen3_moe</code> / <code>deepseek_v3</code> 实现（路由器属性 <code>self.gate</code> 与专家 <code>gate_proj</code> 的命名差异按这些实现核对）；§9 的 flat / DOF 对照 xmoe 部署扩展的 <code>exl3_moe_flat_kernel.cuh</code>、<code>exl3_dof_gemm.cu</code> 及其主机侧调用与实测配置。文中的常量、函数名与阈值均按上述源码核对；示例数字（Qwen3-30B-A3B 风格配置）为按公式计算的量级估算，不代表实测吞吐。</p>
 <p><strong>记号约定</strong>：<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi></mrow><annotation encoding="application/x-tex">E</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0576em;">E</span></span></span></span> 为专家总数，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span> 为每 token 选中的专家数，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>H</mi></mrow><annotation encoding="application/x-tex">H</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0813em;">H</span></span></span></span> 为隐藏维，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>I</mi></mrow><annotation encoding="application/x-tex">I</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0785em;">I</span></span></span></span> 为每个专家的中间维，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>c</mi><mi>e</mi></msub></mrow><annotation encoding="application/x-tex">c_e</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">c</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.1514em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">e</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 为专家 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>e</mi></mrow><annotation encoding="application/x-tex">e</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal">e</span></span></span></span> 分到的行数，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>A</mi><mo>=</mo><mtext>bsz</mtext><mo>⋅</mo><mi>k</mi></mrow><annotation encoding="application/x-tex">A = \text{bsz}\cdot k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal">A</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord text"><span class="mord">bsz</span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span>。</p>
 <p><strong>下一篇计划</strong>：单条 GEMM 的指令级流水——共享内存双缓冲、fragment pipeline、warp 间分工，以及 <code>mul1</code> 的 INT8 路径到底把哪一步换成了整数运算。</p>
 
