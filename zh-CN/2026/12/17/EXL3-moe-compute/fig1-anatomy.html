@@ -31,7 +31,6 @@
   .arr{font-size:16px; color:var(--ink-3)}
   .vec{display:flex; gap:2px; padding:8px 9px; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
   .vcell{width:12px; height:22px; border-radius:3px; background:var(--accent-wash); box-shadow:inset 0 0 0 1px var(--accent-soft)}
-  .vcell.b{background:var(--amber-wash); box-shadow:inset 0 0 0 1px rgba(176,96,26,.35)}
   .bars{display:flex; align-items:flex-end; gap:3px; height:108px; padding:8px 9px 0; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
   .bwrap{display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:3px; width:17px; height:100%}
   .bv{font-family:var(--mono); font-size:9.5px; color:var(--ink-3); min-height:12px; line-height:1}
@@ -73,12 +72,12 @@
     <div class="pane" data-p="0" hidden>
       <div class="col">
         <div class="vec" id="xvec"></div>
-        <div class="cap">token 的激活 <i>x</i>（1×<i>H</i>；用 12 格示意）</div>
+        <div class="cap">token 的激活 <i>x</i>（1×<i>H</i>；12 格等宽示意，颜色不编码数值）</div>
       </div>
       <div class="arr">→</div>
       <div class="col">
         <div class="bars" id="rbars"></div>
-        <div class="cap">router：<i>ℓ</i> = <i>x</i>·<i>W</i><sub>r</sub>，给 <i>E</i> = 16 个专家各打一个分（示意）<br>每个专家的 logits；选最高的 <i>k</i> 个</div>
+        <div class="cap">router：一次融合算子算出全部 <i>E</i> = 16 个 logits（不是逐个专家算）<br><i>ℓ</i> = <i>x</i>·<i>W</i><sub>r</sub><sup>T</sup>；再取最高的 <i>k</i> 个</div>
       </div>
     </div>
     <div class="pane" data-p="1" hidden>
@@ -105,7 +104,7 @@
             <span class="ew">同一份输入 x，另一组权重</span>
           </div>
         </div>
-        <div class="cap">每个被选中的专家跑一个门控 MLP：gate/up 把 H 维升到 I 维，激活后相乘，down 降回 H 维</div>
+        <div class="cap">每个被选中的专家跑一个门控 MLP：gate / up 把 H 维升到 I 维，激活后相乘，down 降回 H 维<br>这里的 Gate / Up / Down 是该专家自己的 gate_proj / up_proj / down_proj</div>
       </div>
     </div>
     <div class="pane" data-p="3" hidden>
@@ -119,6 +118,7 @@
       </div>
     </div>
   </div>
+  <div class="note">术语：第 1 步的 router 在模型里常叫 mlp.gate（H×E，一次融合算子算完）；第 3 步专家内部的 gate 是 gate_proj（H×I，SwiGLU 门控分支）。两套权重，别混。</div>
   <div class="ctrl">
     <button class="btn" id="play">播放</button>
     <button class="btn" id="prev">上一步</button>
@@ -140,7 +140,7 @@
     w.appendChild(v); w.appendChild(b); w.appendChild(l); bars.appendChild(w);
   });
   var xvec = document.getElementById('xvec');
-  for (var i = 0; i < 12; i++) { var c = document.createElement('div'); c.className = 'vcell' + (i === 3 || i === 8 ? ' b' : ''); xvec.appendChild(c); }
+  for (var i = 0; i < 12; i++) { var c = document.createElement('div'); c.className = 'vcell'; xvec.appendChild(c); }
 
   var tabs = [].slice.call(document.querySelectorAll('.tab'));
   var panes = [].slice.call(document.querySelectorAll('.pane'));
