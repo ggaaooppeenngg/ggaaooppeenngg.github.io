@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flat 内核：gather 前后的形状与五个相</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --amber-soft:rgba(176,96,26,.32);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.65; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:14px; overflow:hidden}
+  .cfg{font-family:var(--mono); font-size:11.5px; line-height:1.6; color:var(--ink-2); background:var(--paper); border:1px solid var(--line); border-radius:9px; padding:8px 10px; margin-bottom:12px}
+  .cfg b{color:var(--accent); font-weight:600}
+  .block{border:1px solid var(--line); border-radius:11px; background:var(--paper); padding:10px 11px; margin-bottom:10px}
+  .btitle{font-size:12px; font-weight:600; color:var(--ink); margin-bottom:8px; display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+  .btitle .mk{font-family:var(--mono); font-size:10.5px; font-weight:500; padding:2px 6px; border-radius:5px; background:var(--accent-wash); color:var(--accent)}
+  .btitle .mk.amber{background:var(--amber-wash); color:var(--amber)}
+  .flow{display:flex; align-items:stretch; gap:8px; flex-wrap:wrap}
+  .tensor{flex:1 1 150px; min-width:140px; border:1px solid var(--line); border-radius:8px; background:var(--bg); padding:7px 9px; display:flex; flex-direction:column; gap:2px}
+  .tensor b{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--ink)}
+  .tensor .sh{font-family:var(--mono); font-size:11.5px; color:var(--accent); white-space:nowrap}
+  .tensor small{font-size:11px; color:var(--ink-3); line-height:1.5}
+  .tensor.blue{border-color:var(--accent-soft); background:var(--accent-wash)}
+  .tensor.amber{border-color:var(--amber-soft); background:var(--amber-wash)}
+  .tensor.amber .sh{color:var(--amber)}
+  .arrow{align-self:center; font-family:var(--mono); font-size:11px; color:var(--ink-3); white-space:nowrap; text-align:center; line-height:1.4}
+  .phases{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px; margin-top:10px}
+  .ph{border:1px solid var(--line); border-radius:10px; background:var(--paper); padding:8px 9px; display:flex; flex-direction:column; gap:4px; position:relative; min-width:0}
+  .ph .pn{display:inline-flex; align-items:center; gap:5px; font-size:11.5px; font-weight:600; color:var(--accent)}
+  .ph .pn i{font-style:normal; width:17px; height:17px; border-radius:50%; background:var(--accent); color:#fff; font-family:var(--mono); font-size:10.5px; display:inline-flex; align-items:center; justify-content:center}
+  .ph .op{font-size:11.5px; color:var(--ink-2); line-height:1.55; flex:1}
+  .ph .io{font-family:var(--mono); font-size:10.8px; line-height:1.65; color:var(--ink-2); background:var(--bg); border-radius:6px; padding:5px 6px}
+  .ph .io .from{color:var(--ink-3)}
+  .ph .io .to{color:var(--accent); font-weight:600}
+  .ph .io .arr{color:var(--amber)}
+  .phbar{font-size:11px; color:var(--ink-3); margin-top:9px; line-height:1.65}
+  .note{border:1px solid var(--line); border-radius:9px; background:var(--paper); padding:8px 10px; font-size:12px; line-height:1.7; color:var(--ink-2); margin-top:10px}
+  .note b{color:var(--accent); font-weight:600}
+  .sr-only{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0}
+  @media (max-width:620px){
+    .phases{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .arrow{flex-basis:100%; font-size:10.5px; padding:1px 0}
+    .tensor{flex:1 1 100%}
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <h2 class="sr-only">flat 内核在 gather 前后的张量形状与五个相的输出尺寸</h2>
+  <div class="cfg">示例配置：<b>H = 5120</b>，<b>I_rank = 640</b>（TP4 中该卡的 640 条车道），<b>M = 16</b>（一个 job 的行块），bsz = 56，<b>k = 6</b>，<b>A = bsz·k = 336</b>；Hadamard 128 块：H 方向 40 块、I_rank 方向 5 块；权重为 3 bpw EXL3（trellis + suh/svh）。</div>
+
+  <div class="block">
+    <div class="btitle"><span class="mk">gather 之前</span>token-major：路由输出跟着 token 走</div>
+    <div class="flow">
+      <div class="tensor blue"><b>x</b><span class="sh">[bsz, H] = [56, 5120]</span><small>每个 token 一行（fp16 / bf16），行与行之间互不相关</small></div>
+      <div class="arrow">→ router<br>top-k →</div>
+      <div class="tensor"><b>selected_experts</b><span class="sh">[56, 6] · int64</span><small>每个 token 的 6 个专家号</small></div>
+      <div class="tensor"><b>routing_weights</b><span class="sh">[56, 6] · fp16</span><small>每个 (token, 专家) 对的路由权重</small></div>
+    </div>
+    <div class="flow" style="margin-top:8px">
+      <div class="tensor"><b>摊平 + 按专家 argsort</b><span class="sh">A = 336 个 assignment</span><small>token_sorted · weight_sorted：长度 336；expert_count：长度 384</small></div>
+      <div class="tensor amber"><b>每个专家收到的行数 c_e</b><span class="sh">Σ c_e = A = 336</span><small>decode 时通常 c_e = 1（120 个专家 0 行也很正常）；同一专家的行会被拼到一起</small></div>
+    </div>
+  </div>
+
+  <div class="block">
+    <div class="btitle"><span class="mk amber">gather 之后</span>expert-major：一个 16 行 job 的行块</div>
+    <div class="flow">
+      <div class="tensor amber"><b>X_job</b><span class="sh">[M, H] = [16, 5120]</span><small>同一专家的 c_e 行连续取出，不足 16 行用 padding 凑满（c_e &gt; 16 时切成多个 job）</small></div>
+      <div class="arrow">→ 乘该专家<br>的权重 →</div>
+      <div class="tensor"><b>该专家的权重切片</b><span class="sh">gate / up：[640, 5120]　down：[5120, 640]</span><small>640 = 5×128，5120 = 40×128；trellis 位流在 k-loop 内现场解码，suh/svh 按专家指针取</small></div>
+    </div>
+  </div>
+
+  <div class="btitle" style="margin:2px 2px 6px; font-size:12px;">一个 job 内部的五个相：每一步的形状</div>
+  <div class="phases">
+    <div class="ph">
+      <div class="pn"><i>1</i>gather + H128</div>
+      <div class="op">按 <code>token_sorted</code> 取行，乘 gate / up 的 suh，各做 40 个 128 块 Hadamard（输入两份）</div>
+      <div class="io"><span class="from">[16, 5120]</span> <span class="arr">→</span><br><span class="to">state_g [16, 5120]</span><br><span class="to">state_u [16, 5120]</span></div>
+    </div>
+    <div class="ph">
+      <div class="pn"><i>2</i>gate + up GEMM</div>
+      <div class="op">[16, 5120] × [640, 5120]ᵀ，K 方向 40 个 k-tile（split-K），trellis 现场解码</div>
+      <div class="io"><span class="from">state_g / state_u</span><br><span class="arr">→</span><br><span class="to">inter_g [16, 640]</span><br><span class="to">inter_u [16, 640]</span></div>
+    </div>
+    <div class="ph">
+      <div class="pn"><i>3</i>guad</div>
+      <div class="op">两路输出旋转 × svh → 激活 ⊙ 门控 → 乘 down 的 suh 再做 Hadamard</div>
+      <div class="io"><span class="from">inter_g, inter_u [16, 640]</span> <span class="arr">→</span><br><span class="to">down 输入 [16, 640]</span></div>
+    </div>
+    <div class="ph">
+      <div class="pn"><i>4</i>down GEMM</div>
+      <div class="op">[16, 640] × [5120, 640]ᵀ，I 方向 5 个 128 块 / 5 个 k-tile</div>
+      <div class="io"><span class="from">down 输入 [16, 640]</span> <span class="arr">→</span><br><span class="to">state [16, 5120]</span></div>
+    </div>
+    <div class="ph">
+      <div class="pn"><i>5</i>输出 H128 + 散射</div>
+      <div class="op">Hadamard × svh × 路由权重；按 assignment 加回原 token 行（fp32 累加），最后拷贝回 bf16</div>
+      <div class="io"><span class="from">state [16, 5120]</span> <span class="arr">→</span><br><span class="to">out（fp32）[56, 5120]</span><br><span class="to">→ bf16 [56, 5120]</span></div>
+    </div>
+  </div>
+  <div class="phbar">一个专家 c_e 行 → ⌈c_e / 16⌉ 个 job；所有 job、所有活跃专家的输出加权后落到同一个 <code>out [bsz, H]</code>；<code>expert_count [384]</code> 决定每个专家切几个 job。贯穿全程的形状是 <b>M = 16 行</b>，宽度在 H = 5120 与 I_rank = 640 之间来回切换。</div>
+
+  <div class="note"><b>执行模型：</b>整层是<b>一个全 grid 常驻的 persistent kernel</b>（5 个相 + 4 次 grid 级 barrier；部署时 grid = 3 块/SM × 156 = 468 个 block），但这个「持久」是<b>静态调度</b>的——每个 block 按固定的分工处理列切片与 job，靠屏障同步；不是 DOF 那种用原子工作队列动态领活的 persistent CTA。也正因为要全 grid 同时驻留，grid 大小被占用率和寄存器预算硬约束。</div>
+</div>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
