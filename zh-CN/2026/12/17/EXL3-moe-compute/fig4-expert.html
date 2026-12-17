@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一个专家的三步流水与 Hadamard 折叠</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.24);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .rail{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px}
+  .tab{font-family:var(--sans); font-size:12.5px; padding:6px 10px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.2s}
+  .tab:hover{border-color:var(--accent); color:var(--accent)}
+  .tab .tn{width:18px; height:18px; border-radius:50%; background:#eee9df; color:var(--ink-2); font-family:var(--mono); font-size:11px; display:flex; align-items:center; justify-content:center}
+  .tab.on{border-color:var(--accent); color:var(--accent)}
+  .tab.on .tn{background:var(--accent); color:#fff}
+  .diagram{border:1px solid var(--line); border-radius:12px; background:var(--paper); padding:14px 10px; display:flex; align-items:center; justify-content:center; gap:5px; flex-wrap:wrap}
+  .node{font-family:var(--mono); font-size:11px; line-height:1.5; padding:6px 8px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--ink-2); text-align:center; transition:.25s; min-width:0}
+  .node b{display:block; font-weight:600; color:var(--ink); font-size:11.5px}
+  .node.hi{border-color:var(--accent); background:var(--accent-wash); color:var(--accent); box-shadow:0 0 0 2px var(--accent-soft)}
+  .node.hi b{color:var(--accent)}
+  .node.g{background:var(--accent-wash); border-color:var(--accent-soft)}
+  .node.u{background:var(--amber-wash); border-color:rgba(176,96,26,.3)}
+  .arr{color:var(--ink-3); font-size:14px}
+  .stack{display:flex; flex-direction:column; gap:4px}
+  .stack .node{width:100%}
+  .desc{font-family:var(--sans); font-size:13px; line-height:1.85; color:var(--ink-2); margin-top:12px; padding:11px 13px; border:1px solid var(--line); border-radius:10px; background:var(--paper); min-height:92px}
+  .desc[hidden]{display:none}
+  .desc .k{color:var(--accent); font-weight:600}
+  .desc code{font-family:var(--mono); font-size:11.5px; background:var(--accent-wash); padding:1px 5px; border-radius:4px; color:var(--ink)}
+  .ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px}
+  .btn{font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s}
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="rail" id="rail">
+    <button class="tab" data-s="0"><span class="tn">1</span>输入旋转</button>
+    <button class="tab" data-s="1"><span class="tn">2</span>Gate / Up GEMM</button>
+    <button class="tab" data-s="2"><span class="tn">3</span>had_guad 融合</button>
+    <button class="tab" data-s="3"><span class="tn">4</span>Down GEMM</button>
+    <button class="tab" data-s="4"><span class="tn">5</span>输出旋转 &amp; 加权</button>
+  </div>
+  <div class="diagram">
+    <div class="node" data-n="0"><b>x · rows</b>c × H</div>
+    <span class="arr">→</span>
+    <div class="node" data-n="1"><b>⊙suh, H₁₂₈</b>gate / up 各一份</div>
+    <span class="arr">→</span>
+    <div class="stack">
+      <div class="node g" data-n="2"><b>state_g</b>c × H</div>
+      <div class="node u" data-n="2"><b>state_u</b>c × H</div>
+    </div>
+    <span class="arr">→</span>
+    <div class="node" data-n="3"><b>Gate·Up GEMM</b>trellis 解码</div>
+    <span class="arr">→</span>
+    <div class="stack">
+      <div class="node g" data-n="4"><b>inter_g</b>c × I</div>
+      <div class="node u" data-n="4"><b>inter_u</b>c × I</div>
+    </div>
+    <span class="arr">→</span>
+    <div class="node" data-n="5"><b>had_guad</b>svh H → act× → suh H</div>
+    <span class="arr">→</span>
+    <div class="node g" data-n="5"><b>inter_g′</b>c × I（down 输入）</div>
+    <span class="arr">→</span>
+    <div class="node" data-n="6"><b>Down GEMM</b>trellis 解码</div>
+    <span class="arr">→</span>
+    <div class="node g" data-n="7"><b>state_g</b>c × H</div>
+    <span class="arr">→</span>
+    <div class="node" data-n="8"><b>svh H₁₂₈ · (w/√128)</b>按行加权输出</div>
+    <span class="arr">→</span>
+    <div class="node" data-n="8"><b>y_e</b>c × H</div>
+  </div>
+  <div class="desc" data-d="0">
+    <span class="k">① 收集行并做输入旋转。</span>专家 <b>e</b> 只拿到 <code>token_sorted</code> 里属于它的 c 行。每一行按 128 个通道切块：先逐元素乘 gate 的 <code>suh</code>，再做 128 点 Hadamard，乘常数 <code>1/√128 = 0.088388</code>，写进 <code>state_g</code>；up 投影有自己的一份 <code>suh</code>，同样再转一份写进 <code>state_u</code>。输入只有一份，但两个投影的缩放不同，所以要两份旋转后的副本。
+  </div>
+  <div class="desc" data-d="1" hidden>
+    <span class="k">② 两次 GEMM。</span><code>state_g · W_gate</code> 与 <code>state_u · W_up</code>：M = 该专家的行数 c，K = H，N = I。这一步就是第一篇里的 EXL3 GEMM——在 tile 内用 trellis 码本现场解码权重，两边各做 128 块旋转（旋转已折进输入侧的 <code>suh</code> 与输出侧的 <code>svh</code>），结果先落在 fp16 的 <code>inter_g</code>、<code>inter_u</code>（c × I）。
+  </div>
+  <div class="desc" data-d="2" hidden>
+    <span class="k">③ 一次融合操作做完五件事。</span><code>had_guad</code> 的每个 warp 每次处理 128 个通道：先对 gate 的输出做 Hadamard 并乘 <code>svh_gate</code>，对 up 的输出做 Hadamard 并乘 <code>svh_up</code>；接着做激活并相乘（SiLU / GELU / ReLU² / 带 softcap 的变体等）；最后直接乘上 down 投影的输入 <code>suh</code> 并再做一次 128 点 Hadamard，把结果写回 <code>inter_g</code>。于是「两个输出旋转 + 激活 × 门控 + 下一个投影的输入旋转」全部在这一个读写周期里完成。
+  </div>
+  <div class="desc" data-d="3" hidden>
+    <span class="k">④ 第三次 GEMM。</span><code>inter_g′ · W_down</code>：M = c，K = I，N = H，输出落到 <code>state_g</code>。I 在模型里会补到 128 的倍数（<code>intermediate_size_padded</code>），所以每一行都能按 128 块完整地做旋转与解码。
+  </div>
+  <div class="desc" data-d="4" hidden>
+    <span class="k">⑤ 输出旋转并乘路由权重。</span>对 down 的输出做最后一次 Hadamard 并乘 <code>svh_down</code>；<code>1/√128</code> 与路由权重 <b>w</b> 合并成一个缩放因子 <code>0.088388 · w</code> 直接折进这一步。于是每个 (token, 专家) 对得到自己的加权输出行 y_e；同一个 token 的 k 个 y_e 相加，才是这一层最后的输出。路由权重全程只在这里乘一次。
+  </div>
+  <div class="ctrl">
+    <button class="btn" id="play">播放</button>
+    <button class="btn" id="prev">上一步</button>
+    <button class="btn" id="next">下一步</button>
+    <span class="prog" id="prog">第 1 / 5 步</span>
+  </div>
+</div>
+<script>
+(function () {
+  var tabs = [].slice.call(document.querySelectorAll('.tab'));
+  var descs = [].slice.call(document.querySelectorAll('.desc'));
+  var nodes = [].slice.call(document.querySelectorAll('.node'));
+  // map step -> node data-n active
+  var HL = {0: [0, 1, 2], 1: [3, 4], 2: [5], 3: [6, 7], 4: [8]};
+  var playBtn = document.getElementById('play'), prevBtn = document.getElementById('prev'), nextBtn = document.getElementById('next'), prog = document.getElementById('prog');
+  var cur = 0, timer = null;
+  function show(i) {
+    cur = (i + descs.length) % descs.length;
+    descs.forEach(function (d, k) { d.hidden = k !== cur; });
+    tabs.forEach(function (t, k) { t.classList.toggle('on', k === cur); });
+    nodes.forEach(function (n) { n.classList.toggle('hi', HL[cur].indexOf(+n.dataset.n) >= 0); });
+    prog.textContent = '第 ' + (cur + 1) + ' / ' + descs.length + ' 步';
+  }
+  function play() { if (timer) return; timer = setInterval(function () { show(cur + 1); }, 3600); playBtn.textContent = '暂停'; playBtn.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } playBtn.textContent = '播放'; playBtn.classList.remove('on'); }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { stop(); show(+t.dataset.s); }); });
+  prevBtn.addEventListener('click', function () { stop(); show(cur - 1); });
+  nextBtn.addEventListener('click', function () { stop(); show(cur + 1); });
+  playBtn.addEventListener('click', function () { if (timer) stop(); else play(); });
+  show(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

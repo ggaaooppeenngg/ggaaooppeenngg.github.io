@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一次 MoE 前向：一个 token 会经过谁</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.24);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .rail{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px}
+  .tab{font-family:var(--sans); font-size:12.5px; padding:6px 11px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.2s}
+  .tab:hover{border-color:var(--accent); color:var(--accent)}
+  .tab .tn{width:18px; height:18px; border-radius:50%; background:#eee9df; color:var(--ink-2); font-family:var(--mono); font-size:11px; display:flex; align-items:center; justify-content:center}
+  .tab.on{border-color:var(--accent); color:var(--accent)}
+  .tab.on .tn{background:var(--accent); color:#fff}
+  .panes{min-height:232px; padding:18px 14px; border:1px solid var(--line); border-radius:14px; background:var(--paper); display:flex; align-items:center; justify-content:center}
+  .pane[hidden]{display:none}
+  .pane{display:flex; gap:14px; align-items:center; justify-content:center; flex-wrap:wrap; width:100%}
+  .col{display:flex; flex-direction:column; align-items:center; gap:8px; min-width:0}
+  .cap{font-family:var(--sans); font-size:12px; color:var(--ink-3); line-height:1.65; text-align:center}
+  .arr{font-size:16px; color:var(--ink-3)}
+  .vec{display:flex; gap:2px; padding:8px 9px; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
+  .vcell{width:12px; height:22px; border-radius:3px; background:var(--accent-wash); box-shadow:inset 0 0 0 1px var(--accent-soft)}
+  .vcell.b{background:var(--amber-wash); box-shadow:inset 0 0 0 1px rgba(176,96,26,.35)}
+  .bars{display:flex; align-items:flex-end; gap:3px; height:108px; padding:8px 9px 0; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
+  .bwrap{display:flex; flex-direction:column; align-items:center; justify-content:flex-end; gap:3px; width:17px; height:100%}
+  .bv{font-family:var(--mono); font-size:9.5px; color:var(--ink-3); min-height:12px; line-height:1}
+  .bar{width:11px; border-radius:3px 3px 0 0; background:var(--cell); transition:height .4s ease, background .3s}
+  .bar.hi{background:var(--accent)}
+  .bwrap .bl{font-family:var(--mono); font-size:9px; color:var(--ink-3)}
+  .bwrap .bl.hi{color:var(--accent); font-weight:600}
+  .expcards{display:flex; gap:10px; flex-wrap:wrap; justify-content:center}
+  .ecard{border:1px solid var(--line); border-radius:11px; background:var(--bg); padding:10px 12px; display:flex; flex-direction:column; gap:6px; align-items:center; animation:pop .4s both}
+  .ecard.hi{border-color:var(--accent-soft); box-shadow:inset 0 0 0 1px var(--accent-soft)}
+  .ename{font-family:var(--mono); font-size:12px; color:var(--accent); font-weight:600}
+  .ew{font-family:var(--mono); font-size:11px; color:var(--ink-3)}
+  .mlp{display:flex; align-items:center; gap:6px; font-family:var(--mono); font-size:10.5px; color:var(--ink-2)}
+  .mchip{padding:4px 7px; border-radius:6px; background:var(--paper); border:1px solid var(--line)}
+  .mchip.g{background:var(--accent-wash); border-color:var(--accent-soft); color:var(--accent)}
+  .sumrow{display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:center; font-family:var(--mono); font-size:13px; color:var(--ink)}
+  .sumrow .chip{padding:6px 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line)}
+  .sumrow .chip.w{border-color:var(--accent-soft); background:var(--accent-wash); color:var(--accent)}
+  .sumrow .chip.sh{border-style:dashed; color:var(--ink-3)}
+  .outbox{padding:8px 14px; border-radius:9px; background:var(--accent); color:#fff; font-family:var(--mono); font-size:13px}
+  .ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}
+  .btn{font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s}
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  .note{font-family:var(--sans); font-size:11.5px; color:var(--ink-3); text-align:center; margin-top:6px}
+  @keyframes pop{from{opacity:0; transform:translateY(5px)} to{opacity:1; transform:none}}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="rail" id="rail">
+    <button class="tab" data-s="0"><span class="tn">1</span>路由打分</button>
+    <button class="tab" data-s="1"><span class="tn">2</span>top-k 选出专家</button>
+    <button class="tab" data-s="2"><span class="tn">3</span>专家各算各的</button>
+    <button class="tab" data-s="3"><span class="tn">4</span>按权重合并</button>
+  </div>
+  <div class="panes">
+    <div class="pane" data-p="0" hidden>
+      <div class="col">
+        <div class="vec" id="xvec"></div>
+        <div class="cap">token 的激活 <i>x</i>（1×<i>H</i>；用 12 格示意）</div>
+      </div>
+      <div class="arr">→</div>
+      <div class="col">
+        <div class="bars" id="rbars"></div>
+        <div class="cap">router：<i>ℓ</i> = <i>x</i>·<i>W</i><sub>r</sub>，给 <i>E</i> = 16 个专家各打一个分（示意）<br>每个专家的 logits；选最高的 <i>k</i> 个</div>
+      </div>
+    </div>
+    <div class="pane" data-p="1" hidden>
+      <div class="col">
+        <div class="expcards">
+          <div class="ecard hi"><span class="ename">e₂</span><span class="ew">被选中 · 权重 w₂ = 0.53</span></div>
+          <div class="ecard hi"><span class="ename">e₉</span><span class="ew">被选中 · 权重 w₉ = 0.47</span></div>
+          <div class="ecard"><span class="ename" style="color:var(--ink-3)">其余 14 个</span><span class="ew">本轮不计算</span></div>
+        </div>
+        <div class="cap">top-k（示意 <i>k</i> = 2；真实模型常见 <i>k</i> = 4–8、<i>E</i> = 64–256）<br>选中项的权重再做一次归一化，和为 1</div>
+      </div>
+    </div>
+    <div class="pane" data-p="2" hidden>
+      <div class="col">
+        <div class="expcards">
+          <div class="ecard hi">
+            <span class="ename">e₂</span>
+            <div class="mlp"><span class="mchip">x</span><span>→</span><span class="mchip g">Gate</span><span class="mchip g">Up</span><span>→ act×</span><span>→</span><span class="mchip">Down</span><span>→ y₂</span></div>
+            <span class="ew">3 个 EXL3 Linear：各自 trellis + suh/svh</span>
+          </div>
+          <div class="ecard hi">
+            <span class="ename">e₉</span>
+            <div class="mlp"><span class="mchip">x</span><span>→</span><span class="mchip g">Gate</span><span class="mchip g">Up</span><span>→ act×</span><span>→</span><span class="mchip">Down</span><span>→ y₉</span></div>
+            <span class="ew">同一份输入 x，另一组权重</span>
+          </div>
+        </div>
+        <div class="cap">每个被选中的专家跑一个门控 MLP：gate/up 把 H 维升到 I 维，激活后相乘，down 降回 H 维</div>
+      </div>
+    </div>
+    <div class="pane" data-p="3" hidden>
+      <div class="col">
+        <div class="sumrow">
+          <span class="chip w">0.53 · y₂</span><span>+</span><span class="chip w">0.47 · y₉</span>
+          <span style="font-size:12px;color:var(--ink-3)">（可选）</span>
+          <span class="chip sh">Shared(x)</span><span>→</span><span class="outbox">y</span>
+        </div>
+        <div class="cap">把被选中专家的输出按路由权重加权求和；<br>有些架构另有一个所有 token 都经过的共享专家（虚线），不参与 top-k</div>
+      </div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button class="btn" id="play">播放</button>
+    <button class="btn" id="prev">上一步</button>
+    <button class="btn" id="next">下一步</button>
+    <span class="prog" id="prog">第 1 / 4 步</span>
+  </div>
+</div>
+<script>
+(function () {
+  var scores = [0.10, 0.22, 0.78, 0.15, 0.31, 0.42, 0.18, 0.26, 0.35, 0.66, 0.12, 0.20, 0.28, 0.09, 0.33, 0.17];
+  var mx = Math.max.apply(null, scores);
+  var bars = document.getElementById('rbars');
+  scores.forEach(function (sc, i) {
+    var w = document.createElement('div'); w.className = 'bwrap';
+    var v = document.createElement('div'); v.className = 'bv';
+    var b = document.createElement('div'); b.className = 'bar'; b.style.height = Math.max(3, sc / mx * 72) + 'px';
+    var l = document.createElement('div'); l.className = 'bl'; l.textContent = 'e' + i;
+    if (i === 2 || i === 9) { b.classList.add('hi'); l.classList.add('hi'); v.textContent = sc.toFixed(2); }
+    w.appendChild(v); w.appendChild(b); w.appendChild(l); bars.appendChild(w);
+  });
+  var xvec = document.getElementById('xvec');
+  for (var i = 0; i < 12; i++) { var c = document.createElement('div'); c.className = 'vcell' + (i === 3 || i === 8 ? ' b' : ''); xvec.appendChild(c); }
+
+  var tabs = [].slice.call(document.querySelectorAll('.tab'));
+  var panes = [].slice.call(document.querySelectorAll('.pane'));
+  var playBtn = document.getElementById('play'), prevBtn = document.getElementById('prev'), nextBtn = document.getElementById('next'), prog = document.getElementById('prog');
+  var cur = 0, timer = null;
+  function show(i) {
+    cur = (i + panes.length) % panes.length;
+    panes.forEach(function (p, k) { p.hidden = k !== cur; });
+    tabs.forEach(function (t, k) { t.classList.toggle('on', k === cur); });
+    prog.textContent = '第 ' + (cur + 1) + ' / ' + panes.length + ' 步';
+  }
+  function play() { if (timer) return; timer = setInterval(function () { show(cur + 1); }, 2600); playBtn.textContent = '暂停'; playBtn.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } playBtn.textContent = '播放'; playBtn.classList.remove('on'); }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { stop(); show(+t.dataset.s); }); });
+  prevBtn.addEventListener('click', function () { stop(); show(cur - 1); });
+  nextBtn.addEventListener('click', function () { stop(); show(cur + 1); });
+  playBtn.addEventListener('click', function () { if (timer) stop(); else play(); });
+  show(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

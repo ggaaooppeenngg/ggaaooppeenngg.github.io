@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>专家负载随批量变化</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.24);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --slate:#3f4d7a;
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .head{display:flex; flex-direction:column; gap:10px; margin-bottom:10px}
+  .slider{display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12.5px; color:var(--ink-2)}
+  .slider input[type=range]{flex:1 1 180px; min-width:150px; accent-color:var(--accent)}
+  .bsz{font-family:var(--mono); font-size:13px; color:var(--accent); font-weight:600; min-width:92px; white-space:nowrap}
+  .quick{display:flex; gap:6px; flex-wrap:wrap}
+  .qb{font-family:var(--mono); font-size:11.5px; padding:4px 9px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer}
+  .qb:hover{border-color:var(--accent); color:var(--accent)}
+  .qb.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .chart{border:1px solid var(--line); border-radius:12px; background:var(--paper); padding:12px 12px 8px}
+  .bars{display:grid; grid-template-columns:repeat(128,1fr); gap:1px; align-items:end; height:112px}
+  .bar{width:100%; min-height:1px; border-radius:2px 2px 0 0; background:var(--cell); transition:height .25s ease, background .25s}
+  .bar.m16{background:#a9d3cd}
+  .bar.m32{background:var(--accent)}
+  .bar.m64{background:var(--amber)}
+  .bar.recon{background:var(--slate)}
+  .axis{display:flex; justify-content:space-between; font-family:var(--mono); font-size:10.5px; color:var(--ink-3); margin-top:5px}
+  .legend{display:flex; gap:6px 14px; flex-wrap:wrap; font-size:11.5px; color:var(--ink-3); margin-top:8px; justify-content:center}
+  .lg{display:inline-flex; align-items:center; gap:5px}
+  .sw{display:inline-block; width:10px; height:10px; border-radius:2px}
+  .sw.a{background:#a9d3cd}.sw.b{background:var(--accent)}.sw.c{background:var(--amber)}.sw.d{background:var(--slate)}.sw.e{background:var(--cell)}
+  .read{font-family:var(--mono); font-size:12px; line-height:1.95; color:var(--ink-2); background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px; overflow-x:auto; white-space:nowrap}
+  .read .k{color:var(--ink-3)}
+  .read .v{color:var(--accent); font-weight:500}
+  .tier{font-family:var(--sans); font-size:12px; color:var(--ink-2); line-height:1.75; background:var(--paper); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-top:10px}
+  .tier b{color:var(--ink)}
+  .tier .tag{display:inline-block; font-family:var(--mono); font-size:11px; padding:2px 7px; border-radius:6px; background:var(--accent-wash); color:var(--accent); margin-right:4px}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="head">
+    <div class="slider">
+      <span>批量 bsz</span>
+      <input type="range" id="rng" min="0" max="12" step="1" value="0" aria-label="批量大小">
+      <span class="bsz" id="bszTxt">bsz = 1</span>
+    </div>
+    <div class="quick" id="quick">
+      <button class="qb" data-i="0">1</button>
+      <button class="qb" data-i="5">32</button>
+      <button class="qb" data-i="9">512</button>
+      <button class="qb" data-i="12">4096</button>
+    </div>
+  </div>
+  <div class="chart">
+    <div class="bars" id="bars"></div>
+    <div class="axis"><span>专家 e0</span><span>每个专家分到的行数（128 个专家，top-k = 8）</span><span>e127</span></div>
+  </div>
+  <div class="legend">
+    <span class="lg"><span class="sw e"></span>0 行</span>
+    <span class="lg"><span class="sw a"></span>1–16 行 → m_tile 16</span>
+    <span class="lg"><span class="sw b"></span>17–32 → m_tile 32</span>
+    <span class="lg"><span class="sw c"></span>33–128 行 → m_tile 64</span>
+    <span class="lg"><span class="sw d"></span>&gt;128 行 → BatchRecon</span>
+  </div>
+  <div class="read" id="read"></div>
+  <div class="tier" id="tier"></div>
+</div>
+<script>
+(function () {
+  var BSZ = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
+  var E = 128, TOPK = 8;
+  var bars = document.getElementById('bars'), barEls = [];
+  for (var e = 0; e < E; e++) { var b = document.createElement('div'); b.className = 'bar'; bars.appendChild(b); barEls.push(b); }
+  var rng = document.getElementById('rng'), bszTxt = document.getElementById('bszTxt'), read = document.getElementById('read'), tierEl = document.getElementById('tier');
+  var quick = [].slice.call(document.querySelectorAll('.qb'));
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      var t = Math.imul(a ^ a >>> 15, 1 | a);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function countsFor(bsz) {
+    var cnt = new Array(E).fill(0);
+    var rnd = mulberry32(0x51ED270B ^ Math.imul(bsz, 2654435761));
+    var pool = new Array(E);
+    for (var t = 0; t < bsz; t++) {
+      for (var i = 0; i < E; i++) pool[i] = i;
+      for (var j = 0; j < TOPK; j++) {
+        var k = j + Math.floor(rnd() * (E - j));
+        var tmp = pool[j]; pool[j] = pool[k]; pool[k] = tmp;
+        cnt[pool[j]]++;
+      }
+    }
+    return cnt;
+  }
+  function paint(idx) {
+    var bsz = BSZ[idx];
+    rng.value = idx;
+    quick.forEach(function (q) { q.classList.toggle('on', +q.dataset.i === idx); });
+    var cnt = countsFor(bsz), mx = 1, mn = 1e9, active = 0;
+    cnt.forEach(function (c) { if (c > mx) mx = c; if (c < mn) mn = c; if (c > 0) active++; });
+    var t16 = 0, t32 = 0, t64 = 0, tre = 0;
+    cnt.forEach(function (c, i) {
+      var cls = 'bar';
+      if (c > 128) { cls += ' recon'; tre++; }
+      else if (c > 32) { cls += ' m64'; t64++; }
+      else if (c > 16) { cls += ' m32'; t32++; }
+      else if (c > 0) { cls += ' m16'; t16++; }
+      barEls[i].className = cls;
+      barEls[i].style.height = c === 0 ? '1px' : Math.max(3, Math.round(c / mx * 106)) + 'px';
+    });
+    bszTxt.textContent = 'bsz = ' + bsz;
+    read.innerHTML =
+      '<div><span class="k">bsz </span>= <span class="v">' + bsz + '</span>　｜　<span class="k">assignment 数 A = bsz·top-k </span>= <span class="v">' + (bsz * TOPK) + '</span></div>' +
+      '<div><span class="k">平均行数/专家 </span>= <span class="v">' + (bsz * TOPK / E).toFixed(2) + '</span>　｜　<span class="k">最多 </span>= <span class="v">' + mx + '</span>　｜　<span class="k">最少 </span>= <span class="v">' + mn + '</span>　｜　<span class="k">活跃专家 </span>= <span class="v">' + active + ' / ' + E + '</span></div>';
+    if (bsz <= 32) {
+      tierEl.innerHTML = '<b>走的路径：</b>decode 协作内核（按 (token, expert) slot 并行，不走按专家分组）。<br>这时平均每专家只有 ' + (bsz * TOPK / E).toFixed(2) + ' 行，' + (E - active) + ' 个专家完全空闲——重点是把少数活跃专家的权重读满带宽，而不是把行凑大。';
+    } else {
+      tierEl.innerHTML = '<b>走的路径：</b>排序分组 + 融合内核（CUDA 上每专家 ≤128 行），按行数分档：<br>' +
+        '<span class="tag">m_tile 16</span> ' + t16 + ' 个　' +
+        '<span class="tag">m_tile 32</span> ' + t32 + ' 个　' +
+        '<span class="tag" style="background:var(--amber-wash);color:var(--amber)">m_tile 64</span> ' + t64 + ' 个　' +
+        '<span class="tag" style="background:#eef0f7;color:#3f4d7a">BatchRecon</span> ' + tre + ' 个<br>' +
+        '平均 ' + (bsz * TOPK / E).toFixed(1) + ' 行/专家；行数越不均衡，tile 档位越多、长尾越明显（最多 ' + mx + ' 行）。';
+    }
+  }
+  rng.addEventListener('input', function () { paint(+rng.value); });
+  quick.forEach(function (q) { q.addEventListener('click', function () { paint(+q.dataset.i); }); });
+  paint(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

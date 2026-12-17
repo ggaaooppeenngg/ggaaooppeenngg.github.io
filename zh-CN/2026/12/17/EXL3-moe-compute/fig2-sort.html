@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>把 (token, expert) 摊平成行</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#ebe5da;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.085); --accent-soft:rgba(14,107,99,.24);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .rail{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:14px}
+  .tab{font-family:var(--sans); font-size:12.5px; padding:6px 11px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.2s}
+  .tab:hover{border-color:var(--accent); color:var(--accent)}
+  .tab .tn{width:18px; height:18px; border-radius:50%; background:#eee9df; color:var(--ink-2); font-family:var(--mono); font-size:11px; display:flex; align-items:center; justify-content:center}
+  .tab.on{border-color:var(--accent); color:var(--accent)}
+  .tab.on .tn{background:var(--accent); color:#fff}
+  .panes{min-height:258px; padding:18px 14px; border:1px solid var(--line); border-radius:14px; background:var(--paper); display:flex; align-items:center; justify-content:center}
+  .pane[hidden]{display:none}
+  .pane{display:flex; flex-direction:column; gap:12px; align-items:center; width:100%}
+  .grid{display:grid; grid-template-columns:auto repeat(2,auto); gap:8px 12px; align-items:center; justify-content:center}
+  .h{font-family:var(--sans); font-size:12px; color:var(--ink-3); text-align:center}
+  .tchip{font-family:var(--mono); font-size:12px; padding:6px 10px; border-radius:8px; background:var(--bg); border:1px solid var(--line); color:var(--ink); white-space:nowrap}
+  .pair{display:flex; gap:6px; flex-wrap:wrap; justify-content:center}
+  .e{font-family:var(--mono); font-size:11.5px; padding:5px 8px; border-radius:7px; border:1px solid var(--line); background:var(--bg); color:var(--ink-2); white-space:nowrap}
+  .e b{font-weight:600; color:var(--ink)}
+  .e0{background:var(--accent-wash); border-color:var(--accent-soft); color:var(--accent)}
+  .e1{background:var(--amber-wash); border-color:rgba(176,96,26,.3); color:var(--amber)}
+  .e2{background:#eef0f7; border-color:#cfd5e6; color:#3f4d7a}
+  .e3{background:#f1efe8; border-color:#d9d3c6; color:#5a5245}
+  .flow{display:flex; gap:5px; flex-wrap:wrap; justify-content:center; max-width:660px}
+  .flow .e{animation:pop .35s both}
+  .groups{display:flex; gap:8px; flex-wrap:wrap; justify-content:center; align-items:flex-start}
+  .gcol{display:flex; flex-direction:column; gap:6px; align-items:stretch; min-width:92px; padding:8px; border:1px solid var(--line); border-radius:10px; background:var(--bg)}
+  .gh{display:flex; justify-content:space-between; gap:10px; font-family:var(--mono); font-size:11.5px; color:var(--ink-2)}
+  .gh b{font-weight:600; color:var(--ink)}
+  .gcol .e{text-align:center}
+  .read{font-family:var(--mono); font-size:11.5px; line-height:1.9; color:var(--ink-2); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:9px 11px; width:100%; max-width:660px; overflow-x:auto; white-space:nowrap}
+  .read .k{color:var(--ink-3)}
+  .read .v{color:var(--accent)}
+  .cap{font-family:var(--sans); font-size:12px; color:var(--ink-3); text-align:center; line-height:1.65}
+  .ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:14px}
+  .btn{font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s}
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:4px}
+  @keyframes pop{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+</style>
+</head>
+<body>
+<div class="widget">
+  <div class="rail" id="rail">
+    <button class="tab" data-s="0"><span class="tn">1</span>路由：每个 token 选 top-2</button>
+    <button class="tab" data-s="1"><span class="tn">2</span>摊平成 8 个 assignment</button>
+    <button class="tab" data-s="2"><span class="tn">3</span>按专家排序：变成 4 组行</button>
+  </div>
+  <div class="panes">
+    <div class="pane" data-p="0" hidden>
+      <div class="grid" id="g0"></div>
+      <div class="cap">4 个 token、每个选 2 个专家（示意）。每个格子是「专家 e · 路由权重 w」；<br>同一种颜色表示同一个专家</div>
+    </div>
+    <div class="pane" data-p="1" hidden>
+      <div class="flow" id="flat"></div>
+      <div class="cap">把 <i>selected_experts</i>（4×2）按行摊平成长度 A = 8 的列表：<br>第 a 个位置叫一个 assignment，= (token, expert) 对</div>
+    </div>
+    <div class="pane" data-p="2" hidden>
+      <div class="groups" id="groups"></div>
+      <div class="read" id="arrays"></div>
+      <div class="cap">对 flat_expert 做稳定 argsort，同一个专家的 assignment 连续排在一起；<br>每个专家拿到的连续段就是它要算的行，段长就是 expert_count</div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button class="btn" id="play">播放</button>
+    <button class="btn" id="prev">上一步</button>
+    <button class="btn" id="next">下一步</button>
+    <span class="prog" id="prog">第 1 / 3 步</span>
+  </div>
+</div>
+<script>
+(function () {
+  var TOK = [
+    [{e:2, w:'0.60'}, {e:0, w:'0.40'}],
+    [{e:0, w:'0.70'}, {e:1, w:'0.30'}],
+    [{e:3, w:'0.55'}, {e:2, w:'0.45'}],
+    [{e:0, w:'0.50'}, {e:3, w:'0.50'}]
+  ];
+  // step 0 grid
+  var g0 = document.getElementById('g0');
+  function cell(cls, html) { var d = document.createElement('div'); d.className = cls; d.innerHTML = html; return d; }
+  g0.appendChild(cell('h', 'token')); g0.appendChild(cell('h', '第 1 个专家')); g0.appendChild(cell('h', '第 2 个专家'));
+  TOK.forEach(function (row, t) {
+    g0.appendChild(cell('tchip', 't' + t));
+    var p1 = document.createElement('div'); p1.className = 'pair';
+    row.forEach(function (it) {
+      p1.appendChild(cell('e e' + it.e, '<b>e' + it.e + '</b> · w ' + it.w));
+    });
+    g0.appendChild(p1);
+  });
+
+  // assignments
+  var flat = [];
+  TOK.forEach(function (row, t) { row.forEach(function (it, j) { flat.push({a: t * 2 + j, t: t, e: it.e, w: it.w}); }); });
+  var fl = document.getElementById('flat');
+  flat.forEach(function (x, i) {
+    var d = cell('e e' + x.e, 'a' + x.a + ' · t' + x.t + '→e' + x.e + ' · ' + x.w);
+    d.style.animationDelay = (0.03 * i) + 's';
+    fl.appendChild(d);
+  });
+  var order = flat.slice().sort(function (a, b) { return a.e - b.e || a.a - b.a; });
+  var groups = document.getElementById('groups');
+  for (var e = 0; e < 4; e++) {
+    var items = order.filter(function (x) { return x.e === e; });
+    var col = document.createElement('div'); col.className = 'gcol';
+    var gh = document.createElement('div'); gh.className = 'gh';
+    gh.innerHTML = '<b>e' + e + '</b><span>' + items.length + ' 行</span>';
+    col.appendChild(gh);
+    items.forEach(function (x) {
+      col.appendChild(cell('e e' + e, 't' + x.t + ' · w ' + x.w));
+    });
+    groups.appendChild(col);
+  }
+  var arrays = document.getElementById('arrays');
+  arrays.innerHTML =
+    '<div><span class="k">order     </span>= [' + order.map(function (x) { return x.a; }).join(', ') + ']</div>' +
+    '<div><span class="k">token_sorted   </span>= <span class="v">[' + order.map(function (x) { return x.t; }).join(', ') + ']</span></div>' +
+    '<div><span class="k">weight_sorted  </span>= <span class="v">[' + order.map(function (x) { return x.w; }).join(', ') + ']</span></div>' +
+    '<div><span class="k">expert_count   </span>= <span class="v">[3, 1, 2, 2]</span>　（e0: 3 行，e1: 1 行，e2: 2 行，e3: 2 行）</div>';
+
+  var tabs = [].slice.call(document.querySelectorAll('.tab'));
+  var panes = [].slice.call(document.querySelectorAll('.pane'));
+  var playBtn = document.getElementById('play'), prevBtn = document.getElementById('prev'), nextBtn = document.getElementById('next'), prog = document.getElementById('prog');
+  var cur = 0, timer = null;
+  function show(i) {
+    cur = (i + panes.length) % panes.length;
+    panes.forEach(function (p, k) { p.hidden = k !== cur; });
+    tabs.forEach(function (t, k) { t.classList.toggle('on', k === cur); });
+    prog.textContent = '第 ' + (cur + 1) + ' / ' + panes.length + ' 步';
+  }
+  function play() { if (timer) return; timer = setInterval(function () { show(cur + 1); }, 2600); playBtn.textContent = '暂停'; playBtn.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } playBtn.textContent = '播放'; playBtn.classList.remove('on'); }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { stop(); show(+t.dataset.s); }); });
+  prevBtn.addEventListener('click', function () { stop(); show(cur - 1); });
+  nextBtn.addEventListener('click', function () { stop(); show(cur + 1); });
+  playBtn.addEventListener('click', function () { if (timer) stop(); else play(); });
+  show(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
