@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TP 与 EP 下的 token 与专家布局</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.28);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --e0c:#0e6b63; --e0w:rgba(14,107,99,.10);
+    --e1c:#b0601a; --e1w:rgba(176,96,26,.11);
+    --e2c:#3f5f9e; --e2w:rgba(63,95,158,.10);
+    --e3c:#7a4f9a; --e3w:rgba(122,79,154,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans); font-size:14px; line-height:1.7; color:var(--ink)}
+  .widget{border:1px solid var(--line); border-radius:14px; background:var(--bg); padding:16px 16px 14px; overflow:hidden}
+  .rail{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px}
+  .tab{font-family:var(--sans); font-size:12.5px; padding:6px 10px; border-radius:999px; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); cursor:pointer; display:flex; align-items:center; gap:6px; transition:.2s}
+  .tab:hover{border-color:var(--accent); color:var(--accent)}
+  .tab .tn{width:18px; height:18px; border-radius:50%; background:var(--cell); color:var(--ink-2); font-family:var(--mono); font-size:11px; display:flex; align-items:center; justify-content:center}
+  .tab.on{border-color:var(--accent); color:var(--accent)}
+  .tab.on .tn{background:var(--accent); color:#fff}
+  .pane{display:none}
+  .pane.on{display:block; animation:fade .35s both}
+  @keyframes fade{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+  .lead{font-size:12.5px; color:var(--ink-3); margin:0 0 10px; line-height:1.6}
+  .tokgrid{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .tokcard{border:1px solid var(--line); border-radius:10px; background:var(--paper); padding:8px 8px 9px}
+  .tokcard h4{margin:0 0 6px; font-family:var(--mono); font-size:12px; font-weight:600; color:var(--ink)}
+  .picks{display:flex; flex-direction:column; gap:4px}
+  .chip{display:flex; align-items:center; justify-content:space-between; gap:6px; font-family:var(--mono); font-size:11.5px; padding:4px 7px; border-radius:6px; border:1px solid transparent; white-space:nowrap}
+  .chip b{font-weight:600}
+  .chip.e0{background:var(--e0w); border-color:rgba(14,107,99,.28); color:var(--e0c)}
+  .chip.e1{background:var(--e1w); border-color:rgba(176,96,26,.28); color:var(--e1c)}
+  .chip.e2{background:var(--e2w); border-color:rgba(63,95,158,.28); color:var(--e2c)}
+  .chip.e3{background:var(--e3w); border-color:rgba(122,79,154,.28); color:var(--e3c)}
+  .flatrow{display:flex; flex-wrap:wrap; gap:5px; margin-top:10px}
+  .flat{font-family:var(--mono); font-size:11px; padding:3px 6px; border-radius:6px; background:var(--cell); color:var(--ink-2); border:1px solid transparent}
+  .flat.e0{background:var(--e0w); border-color:rgba(14,107,99,.26); color:var(--e0c)}
+  .flat.e1{background:var(--e1w); border-color:rgba(176,96,26,.26); color:var(--e1c)}
+  .flat.e2{background:var(--e2w); border-color:rgba(63,95,158,.26); color:var(--e2c)}
+  .flat.e3{background:var(--e3w); border-color:rgba(122,79,154,.26); color:var(--e3c)}
+  .grp{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .gcol{border:1px solid var(--line); border-radius:10px; background:var(--paper); padding:8px}
+  .gcol .gh{font-family:var(--mono); font-size:12px; font-weight:600; margin-bottom:6px; display:flex; align-items:center; gap:6px}
+  .gcol .gh .dot{width:9px; height:9px; border-radius:2px; display:inline-block}
+  .gcol.e0 .gh{color:var(--e0c)} .gcol.e0 .dot{background:var(--e0c)}
+  .gcol.e1 .gh{color:var(--e1c)} .gcol.e1 .dot{background:var(--e1c)}
+  .gcol.e2 .gh{color:var(--e2c)} .gcol.e2 .dot{background:var(--e2c)}
+  .gcol.e3 .gh{color:var(--e3c)} .gcol.e3 .dot{background:var(--e3c)}
+  .rowchip{font-family:var(--mono); font-size:11.5px; padding:4px 7px; border-radius:6px; background:var(--bg); border:1px solid var(--line); color:var(--ink-2); margin-top:4px; display:flex; justify-content:space-between; gap:6px}
+  .ranks{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px}
+  .rank{border:1px solid var(--line); border-radius:10px; background:var(--paper); padding:8px}
+  .rank .rh{font-family:var(--mono); font-size:11.5px; font-weight:600; color:var(--ink-2); margin-bottom:6px; display:flex; justify-content:space-between; align-items:center}
+  .rank .rh span{font-weight:500; color:var(--ink-3); font-size:11px}
+  .rank .tagline{font-family:var(--mono); font-size:11px; color:var(--ink-3); margin-bottom:6px}
+  .slicechip{font-family:var(--mono); font-size:11px; padding:5px 7px; border-radius:6px; background:var(--amber-wash); border:1px solid rgba(176,96,26,.3); color:var(--amber); text-align:center}
+  .expchip{font-family:var(--mono); font-size:11px; padding:5px 7px; border-radius:6px; text-align:center; border:1px solid transparent}
+  .expchip.e0{background:var(--e0w); border-color:rgba(14,107,99,.3); color:var(--e0c)}
+  .expchip.e1{background:var(--e1w); border-color:rgba(176,96,26,.3); color:var(--e1c)}
+  .expchip.e2{background:var(--e2w); border-color:rgba(63,95,158,.3); color:var(--e2c)}
+  .expchip.e3{background:var(--e3w); border-color:rgba(122,79,154,.3); color:var(--e3c)}
+  .rowlist{display:flex; flex-direction:column; gap:4px; margin-top:6px}
+  .rrow{font-family:var(--mono); font-size:11.5px; padding:4px 7px; border-radius:6px; background:var(--bg); border:1px solid var(--line); color:var(--ink-2); display:flex; justify-content:space-between; gap:6px}
+  .rrow.blue{background:var(--accent-wash); border-color:var(--accent-soft); color:var(--accent)}
+  .arrowline{text-align:center; font-size:12px; color:var(--ink-3); margin:9px 0 6px; font-family:var(--mono)}
+  .note{font-family:var(--sans); font-size:13px; line-height:1.8; color:var(--ink-2); margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--paper)}
+  .note b{color:var(--accent); font-weight:600}
+  .note code{font-family:var(--mono); font-size:11.5px; background:var(--accent-wash); padding:1px 5px; border-radius:4px}
+  .ctrl{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:12px}
+  .btn{font-family:var(--sans); font-size:13px; padding:8px 14px; border-radius:999px; cursor:pointer; border:1px solid var(--line); background:var(--paper); color:var(--ink-2); transition:.2s}
+  .btn:hover{border-color:var(--accent); color:var(--accent)}
+  .btn.on{background:var(--accent); border-color:var(--accent); color:#fff}
+  .prog{font-family:var(--mono); font-size:12px; color:var(--ink-3); margin-left:auto}
+  .sr-only{position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0}
+  @media (max-width:720px){
+    .tokgrid, .grp{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ranks{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:420px){
+    .ranks{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<div class="widget">
+  <h2 class="sr-only">TP 与 EP 下的 token 与专家布局：从 token 顺序到 expert-major 分组，再到 TP4 切权重与 EP4 切专家的对照</h2>
+  <div class="rail" id="rail">
+    <button class="tab" data-s="0"><span class="tn">1</span>路由输出（token 顺序）</button>
+    <button class="tab" data-s="1"><span class="tn">2</span>expert-major 分组</button>
+    <button class="tab" data-s="2"><span class="tn">3</span>TP4：切权重</button>
+    <button class="tab" data-s="3"><span class="tn">4</span>EP4：切专家</button>
+  </div>
+
+  <div class="pane" data-p="0">
+    <p class="lead">4 个 token、top-2、4 个专家：先看路由给出的原始顺序（每张卡片是一个 token，选出 2 个专家并带权重）</p>
+    <div class="tokgrid" id="tokgrid"></div>
+    <div class="lead" style="margin:12px 0 0">摊平成 8 个 assignment（<b>token-major</b>）：</div>
+    <div class="flatrow" id="flatrow"></div>
+    <div class="note"><b>token-major：</b>行按 token 主序排列，一个 token 的两个专家分散在不同位置。同一个专家（同一种颜色）的行不连续，读到一块权重只能乘 <b>1 行</b>。decode 时每个专家通常只有 1 行，这样没有浪费；行数一多就亏了。</div>
+  </div>
+
+  <div class="pane" data-p="1">
+    <p class="lead">同一组 8 个 assignment，按专家号稳定排序（<b>expert-major</b>）：同一个专家的行连续成段</p>
+    <div class="grp" id="grp"></div>
+    <div class="note"><b>expert-major：</b>每个专家拿到 2 行，连续排在一起（<code>token_sorted</code> 记录来源，<code>weight_sorted</code> 记录权重）。于是该专家的权重可以一次解码、乘这 <b>2 行</b>。这一步在单卡上只是「排不排序」；到多卡上就变成「哪张卡看到哪些行、行序在卡间是否一致」。</div>
+  </div>
+
+  <div class="pane" data-p="2">
+    <p class="lead">TP4：把每个专家的权重切成 4 份，每张卡持有<b>每个专家的 1/4 切片</b>；4 张卡看到同一批 token、同一份路由、同一套 expert-major 行序</p>
+    <div class="ranks" id="tpRanks"></div>
+    <div class="arrowline">↓　每层末端一次 all-reduce：各 rank 的部分和相加（量级 bsz × H）</div>
+    <div class="note"><b>TP：</b>切的是<b>权重维度</b>（gate/up 按中间维 I 切、down 对 I 求和）。token 与专家都不分区，行序在所有 rank 上完全一致，层内不需要传 token；代价是每张卡都参与所有专家，通信发生在每层的激活上。</div>
+  </div>
+
+  <div class="pane" data-p="3">
+    <p class="lead">EP4：每个专家完整地放在一张卡上；router 各 rank 复制，按目标专家把行 <b>dispatch</b> 过去，算完再 <b>combine</b> 回原 token</p>
+    <div class="ranks" id="epRanks"></div>
+    <div class="arrowline">↓　combine：按原 token 下标送回并加权求和（各行都带着 token 下标与路由权重）</div>
+    <div class="note"><b>EP：</b>切的是<b>专家集合</b>。每张卡只收到分到本地专家的行——四张卡的行集合互不相同，行序也不再一致，归并时必须靠 token 下标、路由权重（以及 slot 编号）这些元数据。换来的是每个 token 只碰 1/4 的专家权重，稀疏性真正被利用；代价是 dispatch/combine 通信与随路由波动的负载。</div>
+  </div>
+
+  <div class="ctrl">
+    <button class="btn" id="playBtn">播放</button>
+    <button class="btn" id="prevBtn">上一步</button>
+    <button class="btn" id="nextBtn">下一步</button>
+    <span class="prog" id="prog">第 1 / 4 步</span>
+  </div>
+</div>
+<script>
+(function () {
+  var TOK = [
+    { id: 0, picks: [{ e: 1, w: 0.60 }, { e: 3, w: 0.40 }] },
+    { id: 1, picks: [{ e: 0, w: 0.55 }, { e: 2, w: 0.45 }] },
+    { id: 2, picks: [{ e: 2, w: 0.65 }, { e: 3, w: 0.35 }] },
+    { id: 3, picks: [{ e: 0, w: 0.70 }, { e: 1, w: 0.30 }] }
+  ];
+  var GROUPS = [
+    { e: 0, rows: [{ t: 1, w: 0.55 }, { t: 3, w: 0.70 }] },
+    { e: 1, rows: [{ t: 0, w: 0.60 }, { t: 3, w: 0.30 }] },
+    { e: 2, rows: [{ t: 1, w: 0.45 }, { t: 2, w: 0.65 }] },
+    { e: 3, rows: [{ t: 0, w: 0.40 }, { t: 2, w: 0.35 }] }
+  ];
+  function el(tag, cls, html) {
+    var d = document.createElement(tag);
+    if (cls) d.className = cls;
+    if (html !== undefined) d.innerHTML = html;
+    return d;
+  }
+  function w2(v) { return v.toFixed(2); }
+
+  var tg = document.getElementById('tokgrid');
+  TOK.forEach(function (tk) {
+    var card = el('div', 'tokcard');
+    card.appendChild(el('h4', '', 'token t' + tk.id));
+    var picks = el('div', 'picks');
+    tk.picks.forEach(function (p) {
+      picks.appendChild(el('div', 'chip e' + p.e, '<b>e' + p.e + '</b><span>w ' + w2(p.w) + '</span>'));
+    });
+    card.appendChild(picks);
+    tg.appendChild(card);
+  });
+  var fr = document.getElementById('flatrow');
+  TOK.forEach(function (tk) {
+    tk.picks.forEach(function (p) {
+      fr.appendChild(el('div', 'flat e' + p.e, 't' + tk.id + '→e' + p.e));
+    });
+  });
+
+  var gp = document.getElementById('grp');
+  GROUPS.forEach(function (g) {
+    var col = el('div', 'gcol e' + g.e);
+    col.appendChild(el('div', 'gh', '<span class="dot"></span>专家 e' + g.e + ' · ' + g.rows.length + ' 行'));
+    g.rows.forEach(function (r) {
+      col.appendChild(el('div', 'rowchip', '<span>t' + r.t + '</span><span>w ' + w2(r.w) + '</span>'));
+    });
+    gp.appendChild(col);
+  });
+
+  var tp = document.getElementById('tpRanks');
+  for (var r = 0; r < 4; r++) {
+    var card = el('div', 'rank');
+    card.appendChild(el('div', 'rh', 'rank r' + r + '<span>4 卡切 I 维</span>'));
+    card.appendChild(el('div', 'tagline', 'tokens：t0 t1 t2 t3（同一批）'));
+    card.appendChild(el('div', 'slicechip', '每个专家 · 1/4 切片'));
+    var rl = el('div', 'rowlist');
+    GROUPS.forEach(function (g) {
+      rl.appendChild(el('div', 'rrow blue', '<span>e' + g.e + '</span><span>t' + g.rows.map(function (x) { return x.t; }).join(',t') + '</span>'));
+    });
+    card.appendChild(rl);
+    tp.appendChild(card);
+  }
+
+  var ep = document.getElementById('epRanks');
+  GROUPS.forEach(function (g) {
+    var card = el('div', 'rank');
+    card.appendChild(el('div', 'rh', 'rank r' + g.e + '<span>只持 1 个专家</span>'));
+    card.appendChild(el('div', 'expchip e' + g.e, '专家 e' + g.e + '（完整）'));
+    var rl = el('div', 'rowlist');
+    g.rows.forEach(function (x) {
+      rl.appendChild(el('div', 'rrow', '<span>t' + x.t + '</span><span>w ' + w2(x.w) + '</span>'));
+    });
+    card.appendChild(rl);
+    ep.appendChild(card);
+  });
+
+  var tabs = [].slice.call(document.querySelectorAll('.tab'));
+  var panes = [].slice.call(document.querySelectorAll('.pane'));
+  var playBtn = document.getElementById('playBtn'), prevBtn = document.getElementById('prevBtn'), nextBtn = document.getElementById('nextBtn'), prog = document.getElementById('prog');
+  var cur = 0, timer = null;
+  function show(i) {
+    cur = (i + panes.length) % panes.length;
+    panes.forEach(function (p, k) { p.classList.toggle('on', k === cur); });
+    tabs.forEach(function (t, k) { t.classList.toggle('on', k === cur); });
+    prog.textContent = '第 ' + (cur + 1) + ' / ' + panes.length + ' 步';
+  }
+  function play() { if (timer) return; timer = setInterval(function () { show(cur + 1); }, 4400); playBtn.textContent = '暂停'; playBtn.classList.add('on'); }
+  function stop() { if (timer) { clearInterval(timer); timer = null; } playBtn.textContent = '播放'; playBtn.classList.remove('on'); }
+  tabs.forEach(function (t) { t.addEventListener('click', function () { stop(); show(+t.dataset.s); }); });
+  prevBtn.addEventListener('click', function () { stop(); show(cur - 1); });
+  nextBtn.addEventListener('click', function () { stop(); show(cur + 1); });
+  playBtn.addEventListener('click', function () { if (timer) stop(); else play(); });
+  show(0);
+})();
+</script>
+<script>
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
