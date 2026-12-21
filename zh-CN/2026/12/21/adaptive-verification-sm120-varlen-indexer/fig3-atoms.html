@@ -116,10 +116,9 @@
 <script>
 (function(){
   var root=document.getElementById('fig');
-  var COLORS=['c0','c0','c0','c0','c1','c1','c2','c2','c2','c3'];
   var LABELS=['行0','行1','行2','行3','行4','行5','行6','行7','行8','行9'];
 
-  // 三列的 atom 定义（行下标数组）
+  // 两列的 atom 定义（行下标数组）
   var defs={
     native:{rows:[0,1,2,3], colorIdx:[0,0,0,0], atoms:[[0,1],[2,3]]},
     varlen:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0,1],[2,3],[4,5],[6,7],[8],[9]]}
@@ -136,61 +135,50 @@
       el.innerHTML='<span class="l">'+LABELS[i]+'</span>行 '+i;
       rws.appendChild(el); chips.push(el);
     });
-    cols[name]={el:col, chips:chips, tile:col.querySelector('.tile'), cnt:col.querySelector('.cnt'), atoms:d.atoms, p:0, reads:0};
+    cols[name]={el:col, chips:chips, tile:col.querySelector('.tile'), cnt:col.querySelector('.cnt'), atoms:d.atoms};
   });
 
-  function tick(){
+  // 6 帧：每帧两列各前进一个 atom，按钮与字幕都跟帧走
+  var frames=[
+    {focus:'native', html:'<b>第 1 次读</b>　两列都从 atom 0 出发：行 0、1 相邻且属于同一请求，配成一对，共用一次 KV tile 读。native 按 (2j, 2j+1) 固定配对；varlen 则看相邻两行的 indices 是否相同。'},
+    {focus:'native', html:'<b>第 2 次读</b>　各前进一个 atom：两列都走到行 2、3，仍是一对。native 用 2 次 KV 读读完了它的 4 行；varlen 走到第 2 个 atom。'},
+    {focus:'varlen', html:'<b>第 3 次读</b>　native 回到新一轮的第 1 次读（atom 0）；varlen 走到第 3 个 atom——行 4、5 是请求 1 的两行，仍配成一对。'},
+    {focus:'varlen', html:'<b>第 4 次读</b>　varlen 走到行 6、7（请求 2 的前两行），照旧配对；native 完成新一轮的第 2 次读。'},
+    {focus:'varlen', html:'<b>第 5 次读</b>　请求 2 还剩行 8，没有相邻的同请求行可配：落单，单独成 atom——这次 KV 读只服务 1 行。'},
+    {focus:'varlen', html:'<b>第 6 次读</b>　请求 3 只有行 9，同样单行成 atom。varlen 用 6 次读读完 10 行，native 用 2 次读完 4 行。下一帧回到开头。'}
+  ];
+  var N=frames.length;
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  frames.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+
+  var f=0, timer=null, paused=false;
+  function renderFrame(){
     Object.keys(cols).forEach(function(name){
       var c=cols[name];
+      var idx=f % c.atoms.length;              // 本轮第几个 atom（native 2 个一轮，varlen 6 个一轮）
       c.chips.forEach(function(ch){ ch.classList.remove('cur'); });
-      var atom=c.atoms[c.p];
-      atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
+      c.atoms[idx].forEach(function(ri){ c.chips[ri].classList.add('cur'); });
+      c.cnt.textContent=idx+1;                  // 本轮已读次数：1..atoms.length
       c.tile.classList.remove('hit'); void c.tile.offsetWidth; c.tile.classList.add('hit');
-      c.reads++;
-      c.cnt.textContent=c.reads;
-      c.p=(c.p+1)%c.atoms.length;
-      if (c.p===0) c.reads=0;   // 一轮读完，计数从头开始
+      c.el.classList.toggle('focus', frames[f].focus===name);
     });
+    capEl.innerHTML=frames[f].html;
+    pips.forEach(function(p,j){ p.className='pip'+(j===f?' on':''); });
   }
-  function tickLoop(){
-    // 每轮开始时计数归零，避免累计数无穷大
-    tick();
+  function showFrame(k){
+    f=((k%N)+N)%N;
+    renderFrame();
   }
-  var tickTimer=null;
-  function markFirstAtoms(){
-    Object.keys(cols).forEach(function(name){
-      var c=cols[name]; var atom=c.atoms[0]; atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
-    });
-  }
-  var caps=[
-    '<b>native</b>　同一请求的 (2j, 2j+1) 行静态成对：一份 KV tile 读进 smem，2 行共用。宽度是模板参数，每个 next_n 一个实例。',
-    '<b>varlen</b>　配对由数据决定：相邻两行 indices 相同就 2 行一个 atom，否则单行。10 行只需 6 次 KV 读，一个模板覆盖任意宽度。',
-    '<b>共同点</b>　两种模式的 MMA 与归约完全相同——差别只在“哪几行共用一次 KV tile”，以及由谁决定这个分组：native 由模板常量定，varlen 由 indices 在运行时定。'
-  ];
-  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
-  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
-  var pips=[].slice.call(pipsEl.children);
-  var capOrder=['native','varlen','*'];
-  var s=0, capTimer=null;
-  function showCap(k){
-    s=(k+caps.length)%caps.length;
-    capEl.innerHTML=caps[s];
-    pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
-    Object.keys(cols).forEach(function(name){
-      cols[name].el.classList.toggle('focus', capOrder[s]===name);
-    });
-  }
-  var paused=false, btnToggle=root.querySelector('.cbtn.main');
+
+  var btnToggle=root.querySelector('.cbtn.main');
   var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function reschedule(){
-    if(tickTimer){ clearInterval(tickTimer); tickTimer=null; }
-    if(capTimer){ clearInterval(capTimer); capTimer=null; }
-    if(paused) return;
-    tickTimer=setInterval(tickLoop, 1050);
-    capTimer=setInterval(function(){ showCap(s+1); }, 4000);
-  }
   function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
   function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
+  function reschedule(){
+    if(timer){ clearInterval(timer); timer=null; }
+    if(!paused){ timer=setInterval(function(){ showFrame(f+1); }, 1900); }
+  }
   function setPaused(p){
     paused=p;
     root.classList.toggle('paused', paused);
@@ -200,11 +188,13 @@
     reschedule();
   }
   btnToggle.addEventListener('click', function(){ setPaused(!paused); });
-  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ showCap(s-1); if(!paused) reschedule(); });
-  root.querySelector('[data-act="next"]').addEventListener('click', function(){ showCap(s+1); if(!paused) reschedule(); });
-  showCap(0); markFirstAtoms();
-  if (reduced){ setPaused(true); } else { reschedule(); }
+  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ showFrame(f-1); if(!paused) reschedule(); });
+  root.querySelector('[data-act="next"]').addEventListener('click', function(){ showFrame(f+1); if(!paused) reschedule(); });
+
+  showFrame(0);
+  if (reduced){ freezeAll(); setPaused(true); } else { reschedule(); }
 })();
+
 (function () {
   var last = 0;
   function fit() {

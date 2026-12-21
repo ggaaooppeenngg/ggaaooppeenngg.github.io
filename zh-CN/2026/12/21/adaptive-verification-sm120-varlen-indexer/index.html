@@ -29,7 +29,7 @@
 <meta property="og:description" content="投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-21T06:10:00.000Z">
-<meta property="article:modified_time" content="2026-12-21T06:57:05.394Z">
+<meta property="article:modified_time" content="2026-12-21T07:30:11.398Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="推理优化">
@@ -218,7 +218,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：14:57:05" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
+      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：15:30:11" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -377,6 +377,7 @@
 </table>
 <p><strong>设备端建表的 Triton 内核</strong>（<code>v1/attention/ops/metadata.py:63</code>，<code>_indexer_decode_metadata_kernel</code>，一 token 一 program）：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">输入: query_start_loc [B+1], seq_lens [B], block_table [B, stride_in]</span><br><span class="line">输出: output_seq_lens [T], output_block_table [T, stride_out],</span><br><span class="line">      decode_lens [T]=1, indices [T], per_req_lens [B]</span><br></pre></td></tr></table></figure>
+<p>它的作用是把“按请求”的公共元数据展开成“按行”的 indexer 元数据：<code>output_seq_lens</code> 是每行自己的因果长度，<code>output_block_table</code> 把请求的块表行复制给它名下的每一行，<code>indices</code> 是行到请求的映射（从 <code>query_start_loc</code> 二分写入；padding 行取 <code>num_reqs + token − actual_tokens</code> 的虚号），<code>decode_lens</code> 则全为 1。行数只有设备知道，所以这一步必须在 GPU 上做，而不是在 CPU 上展开。</p>
 <p><strong>DeepGEMM 调用</strong>（<code>sparse_attn_indexer.py:921</code>）：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">fp8_fp4_paged_mqa_logits(q=(Q, q_scale), kv_cache, weights,</span><br><span class="line">                         context_lens, block_table, schedule_meta,</span><br><span class="line">                         max_context_len, indices=None)</span><br></pre></td></tr></table></figure>
 <ul>
@@ -435,7 +436,7 @@
 <li><code>impls/sm120_fp8_paged_mqa_logits.cuh</code>（与 fp4 版本同构）；</li>
 <li>同族的 <code>sm90_*</code>、<code>sm100_*</code> 版本。</li>
 </ul>
-<p><strong>persistent</strong> 的含义是：<code>grid = kNumSMs</code> 固定（<code>blockIdx.x</code> 就是 SM 号），每个 CTA 用同一个 scheduler 循环取任务；输入不同只改 <code>schedule_meta [num_sms+1, 2]</code> 的内容（每 SM 一对 <code>(q_atom_idx, kv_split_idx)</code>），不改 launch 形状。分工在 GPU 上算：</p>
+<p><strong>persistent</strong> 的含义是：<code>grid = kNumSMs</code> 固定（<code>blockIdx.x</code> 就是 SM 号），每个 CTA 用同一个 scheduler 循环取任务；输入不同只改 <code>schedule_meta [num_sms+1, 2]</code> 的内容（每 SM 一对 <code>(q_atom_idx, kv_split_idx)</code>），不改 launch 形状。<code>schedule_meta</code> 这块缓冲区在启动时就按固定形状备好——每个 SM 一行（两个 int32），末尾再加一行哨兵；形状不随输入变化，但里面填的值不是 CPU 预先排的，而是每步由元数据内核在 GPU 上按当期的 context 长度重新算出来。分工在 GPU 上算：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">prefix_sum[atom] = Σ ceil_div(atom_ctx_len, SPLIT_KV)</span><br><span class="line">total = sum;  q = total / kNumSMs;  r = total % kNumSMs</span><br><span class="line">SM s 负责的段起点 seg_starts = s*q + (s &gt; kNumSMs−r ? s−(kNumSMs−r) : 0)</span><br><span class="line">   → 二分找到所属 atom → (q_atom_idx, kv_split_idx)</span><br></pre></td></tr></table></figure>
 <p>元数据内核与主内核开头各有一处 <code>cudaGridDependencySynchronize()</code>（programmatic dependent launch），让两者在 GPU 上衔接，CPU 始终不需要读 context lens。<strong>固定 grid 加 GPU 元数据，正是 varlen 能进 CUDA graph 的原因。</strong></p>
 <p>图 4 把这条分工画了出来：上方是三张输入表与元数据内核，中间是 12 个段与 4 行 <code>schedule_meta</code>，下方是 4 个 CTA 各自领取的段。</p>

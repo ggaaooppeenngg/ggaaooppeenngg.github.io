@@ -57,7 +57,7 @@
   .cell{font-family:var(--mono);font-size:9.5px;text-align:center;padding:4px 2px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap;overflow:hidden}
   .cell.p{background:var(--tealw);border-color:var(--teals);color:var(--teal)}
   .cell.s{background:var(--amberw);border-color:var(--ambers);color:var(--amber)}
-  #b-lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
+  #fig[data-step="4"] #b-lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
   @keyframes lm{
     0%,100%{box-shadow:none;filter:none}
     14%{box-shadow:0 0 0 2px var(--accent);filter:saturate(1.3)}
@@ -201,7 +201,7 @@
   var caps=[
     '<b>元数据内核</b>　从 query_start_loc、context_lens、indices 生成 atom 表，并给每个 atom 算出段数 ceil(ctx / SPLIT_KV)。',
     '<b>前缀和</b>　把各 atom 的段数累加得 total = 12，按 SM 数均分（这里示意 4 个 SM）：q = 3，余数 r = 0，每个 SM 恰好 3 段。',
-    '<b>schedule_meta</b>　每个 SM 的起点只需一对 (q_atom_idx, kv_split_idx)：由起点段二分找到所属 atom。它只改内容，不改形状。',
+    '<b>schedule_meta</b>　每个 SM 的起点只需一对 (q_atom_idx, kv_split_idx)：由起点段二分找到所属 atom。表格的一行对应右下的一个 CTA，4 个 CTA 各领 3 段。缓冲区形状固定，每步只改内容。',
     '<b>GPU 上衔接</b>　两处 cudaGridDependencySynchronize() 把元数据内核与主内核串在同一条依赖链上，CPU 不需要读 context lens。',
     '<b>主内核</b>　grid = SM 数固定：每个 CTA 沿 schedule_meta 循环领取 (atom, split)，一段算完就 refresh_num_kv_and_advance 前进（跨 atom 时按 is_paired 前进 2 行或 1 行）。'
   ];
@@ -210,13 +210,14 @@
   var pips=[].slice.call(pipsEl.children);
   var order=['src','segs','sched','sync','lanes'];
   var s=0, timer=null;
+  var stepOn=[['src'],['segs'],['sched','lanes'],['sync'],['lanes']];
   function show(k){
     s=(k+caps.length)%caps.length;
     root.setAttribute('data-step', s);
     capEl.innerHTML=caps[s];
     pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
     Object.keys(blks).forEach(function(key){
-      document.getElementById(blks[key]).classList.toggle('on', order[s]===key);
+      document.getElementById(blks[key]).classList.toggle('on', stepOn[s].indexOf(key)>=0);
     });
   }
   var paused=false, btnToggle=root.querySelector('.cbtn.main');
