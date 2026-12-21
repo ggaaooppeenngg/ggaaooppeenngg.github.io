@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>图 3：三种 atom 组织方式下的 KV 复用</title>
+<title>图 3：native 与 varlen 两种 atom 组织方式下的 KV 复用</title>
 <style>
   *{box-sizing:border-box}
   html,body{margin:0;padding:0;background:transparent}
@@ -21,7 +21,7 @@
   }
   body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
   .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
-  .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .col{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:10px;display:flex;flex-direction:column;gap:7px;min-width:0;position:relative;transition:border-color .35s,box-shadow .35s}
   .col.focus{border-color:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-wash)}
   .chd{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
@@ -88,13 +88,6 @@
       <div class="part">atom 分组：<b>(0,1)(2,3) (4,5) (6,7)(8) (9)</b>　→ 6 个 atom，10 行</div>
     </div>
 
-    <div class="col" data-col="flatten">
-      <div class="chd"><b>flatten</b><span class="tag">1 行 / 读</span></div>
-      <div class="desc"><b>每行一个 atom</b>：KV tile 按行重读一遍。同样是这 10 行，读的次数是 varlen 的近两倍。</div>
-      <div class="tile"><span class="kv">KV tile（一次 TMA / smem）</span><span class="rd">读 <b class="cnt">0</b> 次</span></div>
-      <div class="rws" id="r-flatten"></div>
-      <div class="part">atom 分组：<b>(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)</b>　→ 10 个 atom，10 行</div>
-    </div>
   </div>
 
   <div class="capbar">
@@ -113,8 +106,7 @@
   // 三列的 atom 定义（行下标数组）
   var defs={
     native:{rows:[0,1,2,3], colorIdx:[0,0,0,0], atoms:[[0,1],[2,3]]},
-    varlen:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0,1],[2,3],[4,5],[6,7],[8],[9]]},
-    flatten:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0],[1],[2],[3],[4],[5],[6],[7],[8],[9]]}
+    varlen:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0,1],[2,3],[4,5],[6,7],[8],[9]]}
   };
 
   var cols={};
@@ -163,13 +155,12 @@
   var caps=[
     '<b>native</b>　同一请求的 (2j, 2j+1) 行静态成对：一份 KV tile 读进 smem，2 行共用。宽度是模板参数，每个 next_n 一个实例。',
     '<b>varlen</b>　配对由数据决定：相邻两行 indices 相同就 2 行一个 atom，否则单行。10 行只需 6 次 KV 读，一个模板覆盖任意宽度。',
-    '<b>flatten</b>　每行一个 atom：10 行要读 10 次 KV tile。它是 sm_120 未打 patch 时的默认路径，对 fixed decode 够用，对 adaptive 不够。',
-    '<b>共同点</b>　三种模式的 MMA 与归约完全相同——差别只在“哪几行共用一次 KV tile”，以及由谁决定这个分组。'
+    '<b>共同点</b>　两种模式的 MMA 与归约完全相同——差别只在“哪几行共用一次 KV tile”，以及由谁决定这个分组：native 由模板常量定，varlen 由 indices 在运行时定。'
   ];
   var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
   caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
   var pips=[].slice.call(pipsEl.children);
-  var capOrder=['native','varlen','flatten','*'];
+  var capOrder=['native','varlen','*'];
   var s=0, capTimer=null;
   function showCap(k){
     s=(k+caps.length)%caps.length;
