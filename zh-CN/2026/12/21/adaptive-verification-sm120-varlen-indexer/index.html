@@ -29,7 +29,7 @@
 <meta property="og:description" content="投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-21T06:10:00.000Z">
-<meta property="article:modified_time" content="2026-12-21T06:47:41.581Z">
+<meta property="article:modified_time" content="2026-12-21T06:54:14.750Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="推理优化">
@@ -218,7 +218,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：14:47:41" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
+      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：14:54:14" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -239,7 +239,7 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p>投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU 手里只剩一个总预算。本文沿着这条线往下走：从一次 decode 步里 indexer 在做什么开始，经过摊平的行布局、逐行元数据、内核里的 atom 与 persistent 调度、因果如何落地、CUDA graph，直到 adaptive verification 的算法与取舍——它把每步验证的行数从 k 手里接过来交给预算，k 从此只定上限。</p>
+    <div class="post-body" itemprop="articleBody"><p>投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU 手里只剩一个总预算。本文沿着这条线往下看：从一次 decode 步里 indexer 在做什么开始，经过摊平的行布局、逐行元数据、内核里的 atom 与 persistent 调度、因果如何落地、CUDA graph，直到 adaptive verification 的算法与取舍——它把每步验证的行数从 k 手里接过来交给预算，k 从此只定上限。文中六张示意图都带暂停与逐步按钮，可随时停下来对照正文。</p>
 <span id="more"></span>
 <style>
 .post-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
@@ -267,7 +267,7 @@
 </ol>
 <p>KV cache 是<strong>分页</strong>（paged）的：物理池按块管理，每块 128 个未压缩 token；每个请求的 <code>block_table</code> 把逻辑位置映射到物理块号，<code>seq_len</code> 记录该请求的 KV 长度。</p>
 <p>投机解码（DSpark，k=3）时，一步中每个请求带 1 个 bonus token 与 k 个草稿 token 一起送进模型验证，即每请求 1+k 行 query。这 1+k 行都要过 indexer 打分（各看自己的因果前缀），再进主注意力。一步的总行数 <code>T = Σ(1+k)</code>，64 路并发时是 256 行。</p>
-<p>图 1 把这一过程画成四段流水，点击画面或等它自动切换，都可以一步步看。</p>
+<p>图 1 把这一过程画成四段流水；右下角的按钮可以暂停、继续，也可以手动上一步、下一步（后面几张图也带同一组按钮）。</p>
 <iframe src="fig1-indexer-step.html" width="100%" height="440" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：一次 decode 步里 indexer 的四个阶段"></iframe>
 <h3 id="名词速查">名词速查</h3>
 <table>
@@ -426,7 +426,7 @@
 </tbody>
 </table>
 <p>两种模式的计算本身完全一样：同一套 MMA，同一套归约。区别只在两处：哪几行共用一次 KV tile，以及由谁决定这个分组。native 的分组是编译期常量，每个 next_n 需要一个模板实例；varlen 的分组是数据相关的（看 <code>indices</code>），一个实例覆盖任意宽度。这正是 adaptive 需要 varlen 的原因。</p>
-<iframe src="fig3-atoms.html" width="100%" height="560" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 3：native 与 varlen 两种 atom 组织方式下的 KV 复用"></iframe>
+<iframe src="fig3-atoms.html" width="100%" height="580" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 3：native 与 varlen 两种 atom 组织方式下的 KV 复用"></iframe>
 <p>图 3 让两列同时向前跑：高亮的是“当前用到的那份 KV tile”，亮起的行是共用这一次读的 query 行。native 每次读固定服务 2 行；varlen 相邻同请求就服务 2 行、落单就服务 1 行。</p>
 <h3 id="4-2-persistent-调度">4.2 persistent 调度</h3>
 <p>出处是 DeepGEMM 的 sm120 内核族，全部位于镜像的 <code>/usr/local/lib/python3.12/dist-packages/vllm/third_party/deep_gemm/include/deep_gemm/</code>：</p>

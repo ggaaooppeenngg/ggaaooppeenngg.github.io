@@ -67,6 +67,16 @@
   .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
   @media (max-width:640px){ .cols{grid-template-columns:1fr} .tap{display:none} }
   @media (prefers-reduced-motion:reduce){ .tile.hit,.tile.hit .kv{animation:none} }
+
+  /* 动画控制 */
+  .widget{cursor:default}
+  .capbar{flex-wrap:wrap}
+  .controls{display:flex;align-items:center;gap:5px;padding-top:2px;white-space:nowrap}
+  .cbtn{font-family:var(--sans);font-size:10.5px;line-height:1.4;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;min-height:24px;transition:background .15s,border-color .15s,color .15s}
+  .cbtn:hover{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .cbtn:active{transform:translateY(1px)}
+  .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
+  .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -93,7 +103,11 @@
   <div class="capbar">
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
-    <div class="tap">点击切换 →</div>
+    <div class="controls" role="group" aria-label="动画控制">
+      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
+      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
+      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+    </div>
   </div>
 </div>
 
@@ -141,17 +155,11 @@
     tick();
   }
   var tickTimer=null;
-  function startTicks(){
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // 静态：三列都显示第一个 atom
-      Object.keys(cols).forEach(function(name){
-        var c=cols[name]; var atom=c.atoms[0]; atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
-      });
-      return;
-    }
-    tickTimer=setInterval(tickLoop, 1050);
+  function markFirstAtoms(){
+    Object.keys(cols).forEach(function(name){
+      var c=cols[name]; var atom=c.atoms[0]; atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
+    });
   }
-
   var caps=[
     '<b>native</b>　同一请求的 (2j, 2j+1) 行静态成对：一份 KV tile 读进 smem，2 行共用。宽度是模板参数，每个 next_n 一个实例。',
     '<b>varlen</b>　配对由数据决定：相邻两行 indices 相同就 2 行一个 atom，否则单行。10 行只需 6 次 KV 读，一个模板覆盖任意宽度。',
@@ -170,15 +178,27 @@
       cols[name].el.classList.toggle('focus', capOrder[s]===name);
     });
   }
-  function startCap(){
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { showCap(0); return; }
+  var paused=false, btnToggle=root.querySelector('.cbtn.main');
+  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function reschedule(){
+    if(tickTimer){ clearInterval(tickTimer); tickTimer=null; }
+    if(capTimer){ clearInterval(capTimer); capTimer=null; }
+    if(paused) return;
+    tickTimer=setInterval(tickLoop, 1050);
     capTimer=setInterval(function(){ showCap(s+1); }, 4000);
   }
-  root.addEventListener('click', function(){
-    if(capTimer) clearInterval(capTimer);
-    showCap(s+1); startCap();
-  });
-  showCap(0); startCap(); startTicks();
+  function setPaused(p){
+    paused=p;
+    root.classList.toggle('paused', paused);
+    btnToggle.textContent = paused ? '继续' : '暂停';
+    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
+    reschedule();
+  }
+  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
+  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ showCap(s-1); if(!paused) reschedule(); });
+  root.querySelector('[data-act="next"]').addEventListener('click', function(){ showCap(s+1); if(!paused) reschedule(); });
+  showCap(0); markFirstAtoms();
+  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;

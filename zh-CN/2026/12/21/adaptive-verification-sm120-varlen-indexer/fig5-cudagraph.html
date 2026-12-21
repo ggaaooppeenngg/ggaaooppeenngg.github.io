@@ -65,6 +65,16 @@
   .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
   @media (max-width:640px){ .cols{grid-template-columns:1fr} .tap{display:none} }
   @media (prefers-reduced-motion:reduce){ .panel{transition:none} }
+
+  /* 动画控制 */
+  .widget{cursor:default}
+  .capbar{flex-wrap:wrap}
+  .controls{display:flex;align-items:center;gap:5px;padding-top:2px;white-space:nowrap}
+  .cbtn{font-family:var(--sans);font-size:10.5px;line-height:1.4;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;min-height:24px;transition:background .15s,border-color .15s,color .15s}
+  .cbtn:hover{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .cbtn:active{transform:translateY(1px)}
+  .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
+  .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -105,7 +115,11 @@
   <div class="capbar">
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
-    <div class="tap">点击切换 →</div>
+    <div class="controls" role="group" aria-label="动画控制">
+      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
+      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
+      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+    </div>
   </div>
 </div>
 
@@ -141,12 +155,6 @@
     }
     for (var k2=0;k2<10;k2++){ ic[k2].textContent=st.idx[k2]; ic[k2].style.fontWeight='600'; }
   }
-  var stTimer=null;
-  function startStates(){
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render(); return; }
-    stTimer=setInterval(function(){ cur=(cur+1)%states.length; render(); }, 2400);
-  }
-
   var caps=[
     '<b>按总 token 数捕获</b>　图按 T 捕获（捕获列表 1 到 CG_MAX）；重放时选覆盖 T 的那个捕获尺寸。T = Σ non_draft + draft_budget 由 CPU 先算好。',
     '<b>每请求几行不进图</b>　右侧三步的每请求行数各不相同，但总行数都是 10——改写的只是 query_start_loc、indices 等 buffer 的内容。',
@@ -168,12 +176,27 @@
     rightPanel.classList.toggle('hot', s===1||s===0);
     nodes.forEach(function(n,i){ n.classList.toggle('run', s===2); });
   }
-  function start(){
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(3); return; }
+  var paused=false, btnToggle=root.querySelector('.cbtn.main'), stTimer=null;
+  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function reschedule(){
+    if(timer){ clearInterval(timer); timer=null; }
+    if(stTimer){ clearInterval(stTimer); stTimer=null; }
+    if(paused) return;
+    stTimer=setInterval(function(){ cur=(cur+1)%states.length; render(); }, 2400);
     timer=setInterval(function(){ show(s+1); }, 3600);
   }
-  root.addEventListener('click', function(){ if(timer) clearInterval(timer); show(s+1); start(); });
-  render(); startStates(); show(0); start();
+  function setPaused(p){
+    paused=p;
+    root.classList.toggle('paused', paused);
+    btnToggle.textContent = paused ? '继续' : '暂停';
+    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
+    reschedule();
+  }
+  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
+  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ show(s-1); if(!paused) reschedule(); });
+  root.querySelector('[data-act="next"]').addEventListener('click', function(){ show(s+1); if(!paused) reschedule(); });
+  render(); show(0);
+  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;

@@ -75,6 +75,16 @@
     .tap{display:none}
   }
   @media (prefers-reduced-motion:reduce){ .panel,.fx{transition:none} }
+
+  /* 动画控制 */
+  .widget{cursor:default}
+  .capbar{flex-wrap:wrap}
+  .controls{display:flex;align-items:center;gap:5px;padding-top:2px;white-space:nowrap}
+  .cbtn{font-family:var(--sans);font-size:10.5px;line-height:1.4;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;min-height:24px;transition:background .15s,border-color .15s,color .15s}
+  .cbtn:hover{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .cbtn:active{transform:translateY(1px)}
+  .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
+  .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -118,7 +128,11 @@
   <div class="capbar">
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
-    <div class="tap">点击切换 →</div>
+    <div class="controls" role="group" aria-label="动画控制">
+      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
+      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
+      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+    </div>
   </div>
 </div>
 
@@ -199,12 +213,24 @@
     qshape.classList.toggle('on', state>=2);
     meta.classList.toggle('on', state>=3);
   }
-  function start(){
-    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(3); return; }
-    timer=setInterval(function(){ show(state+1); }, 3400);
+  var paused=false, btnToggle=root.querySelector('.cbtn.main');
+  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function reschedule(){
+    if(timer){ clearInterval(timer); timer=null; }
+    if(!paused){ timer=setInterval(function(){ show(state+1); }, 3400); }
   }
-  root.addEventListener('click', function(){ if(timer) clearInterval(timer); show(state+1); start(); });
-  show(0); start();
+  function setPaused(p){
+    paused=p;
+    root.classList.toggle('paused', paused);
+    btnToggle.textContent = paused ? '继续' : '暂停';
+    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
+    reschedule();
+  }
+  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
+  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ show(state-1); if(!paused) reschedule(); });
+  root.querySelector('[data-act="next"]').addEventListener('click', function(){ show(state+1); if(!paused) reschedule(); });
+  show(0);
+  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;
