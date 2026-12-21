@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 6：按存活概率做全局 top-b 选择，结果天然是每请求的前缀</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --amber-soft:rgba(176,96,26,.32);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .top{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:10px}
+  .tline{font-size:11px;color:var(--ink-2);line-height:1.65}
+  .tline b{color:var(--ink)}
+  .readout{font-size:11px;color:var(--ink-2);margin-top:5px;display:flex;gap:14px;flex-wrap:wrap;align-items:baseline}
+  .readout b{font-family:var(--mono);color:var(--accent);font-weight:700;font-size:11.5px}
+
+  .grid{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+  .grow{display:grid;grid-template-columns:40px repeat(4,minmax(0,1fr)) 56px;gap:6px;align-items:end}
+  .rlab{font-family:var(--mono);font-size:10px;color:var(--ink-3);padding-bottom:14px;white-space:nowrap}
+  .cell{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0}
+  .bwrap{height:44px;width:100%;display:flex;align-items:flex-end}
+  .bar{width:100%;border-radius:4px 4px 0 0;background:var(--cell);border:1px solid var(--line);border-bottom:none;transition:background .2s,border-color .2s,opacity .2s}
+  .cell.on .bar{background:var(--accent);border-color:var(--accent)}
+  .vl{font-family:var(--mono);font-size:9px;color:var(--ink-3);line-height:1.2}
+  .cell.on .vl{color:var(--accent);font-weight:700}
+  .cnt{font-family:var(--mono);font-size:10px;color:var(--ink-2);padding-bottom:14px;text-align:left;white-space:nowrap}
+  .cnt b{color:var(--accent);font-size:11px}
+  .cnt.zero{color:var(--ink-3)}
+  .cnt.zero b{color:var(--ink-3)}
+
+  .chart{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px 6px}
+  .cnote{font-size:10.5px;color:var(--ink-3);line-height:1.65;margin-top:6px}
+  .cnote code{font-family:var(--mono);font-size:9.8px;color:var(--ink-2)}
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  @media (max-width:520px){
+    .grow{grid-template-columns:32px repeat(4,minmax(0,1fr)) 44px;gap:3px}
+    .tap{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){ .bar{transition:none} }
+</style>
+</head>
+<body>
+<div class="widget" id="fig">
+  <div class="top">
+    <div class="tline">示意：<b>R = 8</b> 个请求、<b>k = 4</b> 个草稿位，候选池 32 个槽位。每格是一个（请求，草稿位置）槽位，格高是它的存活概率 <b>survival<sub>r,j</sub> = Π<sub>i≤j</sub> c<sub>r,i</sub></b>；同一请求内沿位置单调不增。</div>
+    <div class="readout">
+      <span>draft_budget b = <b id="bval">0</b></span>
+      <span>每请求入选前缀 = <b id="pref">—</b></span>
+      <span>期望多接受的草稿 = <b id="exp">0.00</b></span>
+    </div>
+  </div>
+
+  <div class="grid" id="grid"></div>
+
+  <div class="chart">
+    <svg id="svg" viewBox="0 0 660 128" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="目标函数随预算 b 的变化：在 b = 8 处取得最大值"></svg>
+    <div class="cnote">纵轴是目标函数 <code>(R_sampling + Σ_top-b survival) ÷ (draft_cost[R] + verify_cost[non_draft + b])</code> 的示意值（R_sampling = 8）。verify_cost 在捕获尺寸 8 / 16 / 24 / 32 / 40 处阶跃（图会 pad 到下一个捕获尺寸），所以曲线呈锯齿：每跨过一档要摊一次新图的成本，图中最大值落在 <code>b = 8</code>。</div>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+  var V=[
+    [.95,.86,.74,.55],
+    [.90,.78,.60,.42],
+    [.70,.45,.25,.10],
+    [.85,.70,.52,.33],
+    [.40,.15,.05,.01],
+    [.80,.64,.48,.30],
+    [.60,.36,.18,.07],
+    [.75,.55,.36,.20]
+  ];
+  var R=8,K=4;
+  var grid=document.getElementById('grid');
+  var cells=[];
+  for (var r=0;r<R;r++){
+    var row=document.createElement('div'); row.className='grow';
+    var lab=document.createElement('span'); lab.className='rlab'; lab.textContent='R'+r; row.appendChild(lab);
+    for (var j=0;j<K;j++){
+      var c=document.createElement('div'); c.className='cell';
+      var w=document.createElement('div'); w.className='bwrap';
+      var b=document.createElement('div'); b.className='bar';
+      b.style.height=Math.max(3,Math.round(V[r][j]*44))+'px';
+      w.appendChild(b); c.appendChild(w);
+      var v=document.createElement('span'); v.className='vl'; v.textContent=V[r][j].toFixed(2);
+      c.appendChild(v);
+      row.appendChild(c);
+      cells.push({el:c, r:r, j:j, v:V[r][j]});
+    }
+    var cnt=document.createElement('span'); cnt.className='cnt'; cnt.id='cnt'+r;
+    cnt.innerHTML='前缀 <b>0</b>'; row.appendChild(cnt);
+    grid.appendChild(row);
+  }
+
+  // 排序后的槽位与目标函数
+  var slots=cells.slice().sort(function(a,b){ return b.v-a.v || a.r-b.r || a.j-b.j; });
+  var cum=[0]; for (var i=0;i<slots.length;i++) cum.push(cum[i]+slots[i].v);
+  var nonDraft=8, draftCost=0.5;
+  function vcost(t){ return 0.9*Math.ceil(t/8); }
+  var ratio=[]; var best=0, bestV=-1;
+  for (var b=0;b<=32;b++){ var x=(nonDraft+cum[b])/(draftCost+vcost(nonDraft+b)); ratio.push(x); if (x>bestV){bestV=x;best=b;} }
+
+  // 目标函数柱状图
+  var svg=document.getElementById('svg');
+  var NS='http://www.w3.org/2000/svg';
+  var maxR=Math.max.apply(null,ratio);
+  var W=660,H=128, base=100, bw=16, gap=4, x0=10;
+  var bars=[];
+  ratio.forEach(function(v,b){
+    var h=Math.max(2, v/maxR*82);
+    var rect=document.createElementNS(NS,'rect');
+    rect.setAttribute('x', x0+b*(bw+gap)); rect.setAttribute('y', base-h);
+    rect.setAttribute('width', bw); rect.setAttribute('height', h); rect.setAttribute('rx', 2);
+    rect.setAttribute('fill', '#eee9df'); rect.setAttribute('stroke', '#e3dcd0');
+    svg.appendChild(rect); bars.push(rect);
+  });
+  // 基线
+  var line=document.createElementNS(NS,'line');
+  line.setAttribute('x1', x0-4); line.setAttribute('x2', W-8); line.setAttribute('y1', base); line.setAttribute('y2', base);
+  line.setAttribute('stroke', '#e3dcd0'); svg.appendChild(line);
+  // 轴标注
+  function txt(x,y,s,fill,anchor,size){
+    var t=document.createElementNS(NS,'text'); t.setAttribute('x',x); t.setAttribute('y',y);
+    t.setAttribute('fill',fill||'#8b8278'); t.setAttribute('font-size',size||10);
+    t.setAttribute('text-anchor',anchor||'middle');
+    t.setAttribute('font-family','ui-monospace,Consolas,monospace'); t.textContent=s; svg.appendChild(t); return t;
+  }
+  txt(x0, base+14, 'b = 0', '#8b8278', 'start', 9.5);
+  txt(x0+32*(bw+gap)+bw, base+14, 'b = 32', '#8b8278', 'end', 9.5);
+  var bestTxt=txt(x0+best*(bw+gap)+bw/2, base-ratio[best]/maxR*82-8, 'argmax b = '+best+' → '+ratio[best].toFixed(2), '#0e6b63', 'middle', 10);
+  txt(x0, 14, '目标函数（示意）', '#57504a', 'start', 9.5);
+
+  var bval=document.getElementById('bval'), prefEl=document.getElementById('pref'), expEl=document.getElementById('exp');
+  var caps=[
+    '<b>每格一个槽位</b>　存活概率是置信头给出的逐位置接受概率的累积积（cumprod）：同一请求内沿位置单调不增——这是“全局 top-b 取出来一定是前缀”的原因。',
+    '<b>预算 b 扫描</b>　全局取 survival 最高的 b 个槽位（青色格），各请求入选的草稿数由高到低排成一段前缀。高置信的请求 A 保留 4 个，低置信的 B 一个也不留。',
+    '<b>谁定 b</b>　b 不靠猜：对每个 b 算“期望多接受的草稿数 ÷ 验证成本”，取 argmax。成本随捕获尺寸阶跃，所以收益曲线是锯齿，不是单调的。',
+    '<b>真做的时候</b>　<code>_assign_draft_token_budget_compiled</code> 用 <code>topk(draft_budget)</code> 在全部槽位上直接选出赢家；每请求 1 到 k+1 行由此确定，再交给 varlen 的 indexer 与 metadata builder。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+  var s=0, b=0, timer=null, capTimer=null;
+
+  function render(){
+    var sel={};
+    for (var k=0;k<b;k++){ var sl=slots[k]; sel[sl.r+'_'+sl.j]=true; }
+    var per=[0,0,0,0,0,0,0,0];
+    cells.forEach(function(c){
+      var on=!!sel[c.r+'_'+c.j];
+      c.el.classList.toggle('on', on);
+    });
+    // 前缀计数：每请求被选中的连续前缀长度
+    cells.forEach(function(c){
+      if (sel[c.r+'_'+c.j] && (c.j===0 || sel[c.r+'_'+(c.j-1)])) per[c.r]=Math.max(per[c.r], c.j+1);
+    });
+    // 若由于并列出现“选中但非前缀”的极端情况，按前缀截断展示
+    for (var r=0;r<8;r++){
+      var el=document.getElementById('cnt'+r);
+      el.className='cnt'+(per[r]===0?' zero':'');
+      el.innerHTML='前缀 <b>'+per[r]+'</b>';
+    }
+    bval.textContent=b;
+    prefEl.textContent='['+per.join(', ')+']';
+    expEl.textContent=cum[b].toFixed(2);
+    bars.forEach(function(rect,i){
+      var fill='#eee9df', stroke='#e3dcd0';
+      if (i===best){ fill='rgba(14,107,99,.24)'; stroke='#0e6b63'; }
+      if (i===b){ fill= (i===best)?'rgba(14,107,99,.24)':'rgba(176,96,26,.24)'; stroke= (i===best)?'#0e6b63':'#b0601a'; }
+      rect.setAttribute('fill', fill); rect.setAttribute('stroke', stroke);
+      rect.setAttribute('stroke-width', (i===b||i===best)?'1.3':'0.8');
+    });
+  }
+  function sweep(){
+    b++;
+    if (b>32) b=0;
+    render();
+    var wait = (b===best)?2200:((b===0)?1500:600);
+    timer=setTimeout(sweep, wait);
+  }
+  function showCap(k){
+    s=(k+caps.length)%caps.length;
+    capEl.innerHTML=caps[s];
+    pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
+  }
+  function startCap(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { showCap(0); return; }
+    capTimer=setInterval(function(){ showCap(s+1); }, 5200);
+  }
+  var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduced){ b=best; render(); showCap(0); }
+  else { render(); sweep(); showCap(0); startCap(); }
+  root.addEventListener('click', function(){
+    if (timer) clearTimeout(timer);
+    if (capTimer) clearInterval(capTimer);
+    showCap(s+1);
+    if (!reduced) { sweep(); startCap(); }
+  });
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

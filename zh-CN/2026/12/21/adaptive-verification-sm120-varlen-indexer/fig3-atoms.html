@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 3：三种 atom 组织方式下的 KV 复用</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --c0:#0e6b63; --c0w:rgba(14,107,99,.10); --c0s:rgba(14,107,99,.42);
+    --c1:#b0601a; --c1w:rgba(176,96,26,.11); --c1s:rgba(176,96,26,.44);
+    --c2:#5b4b8a; --c2w:rgba(91,75,138,.11); --c2s:rgba(91,75,138,.44);
+    --c3:#2f6f9f; --c3w:rgba(47,111,159,.11); --c3s:rgba(47,111,159,.44);
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --amber-soft:rgba(176,96,26,.32);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .col{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:10px;display:flex;flex-direction:column;gap:7px;min-width:0;position:relative;transition:border-color .35s,box-shadow .35s}
+  .col.focus{border-color:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-wash)}
+  .chd{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .chd b{font-size:12.5px;font-weight:700}
+  .chd .tag{font-family:var(--mono);font-size:9.5px;padding:2px 6px;border-radius:5px;background:var(--accent-wash);color:var(--accent)}
+  .chd .tag.amber{background:var(--amber-wash);color:var(--amber)}
+  .desc{font-size:10.5px;color:var(--ink-3);line-height:1.55;min-height:3.1em}
+  .desc b{color:var(--ink-2);font-weight:600}
+
+  .tile{position:relative;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:5px 8px;display:flex;align-items:center;justify-content:space-between;gap:6px;font-family:var(--mono);font-size:10px;color:var(--ink-2);overflow:hidden}
+  .tile .kv{white-space:nowrap}
+  .tile .rd{white-space:nowrap;color:var(--ink-3)}
+  .tile .rd b{color:var(--accent);font-weight:700}
+  .tile.hit{animation:tilehit .9s ease-out}
+  @keyframes tilehit{
+    0%{background:var(--accent);border-color:var(--accent);color:#fff}
+    100%{background:var(--bg);border-color:var(--line)}
+  }
+  .tile.hit .kv,.tile.hit .rd,.tile.hit .rd b{animation:tiletx .9s ease-out}
+  @keyframes tiletx{0%{color:#fff}100%{color:var(--ink-2)}}
+
+  .rws{display:flex;flex-direction:column;gap:3px}
+  .rw{display:flex;align-items:center;gap:4px}
+  .rc{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:5px;padding:2px 4px;font-family:var(--mono);font-size:9.5px;text-align:center;background:#fbf9f4;color:var(--ink-2);line-height:1.35;transition:box-shadow .2s,filter .2s}
+  .rc .l{display:block;font-size:8.5px;color:var(--ink-3)}
+  .rc.c0{background:var(--c0w);border-color:var(--c0s);color:var(--c0)}
+  .rc.c1{background:var(--c1w);border-color:var(--c1s);color:var(--c1)}
+  .rc.c2{background:var(--c2w);border-color:var(--c2s);color:var(--c2)}
+  .rc.c3{background:var(--c3w);border-color:var(--c3s);color:var(--c3)}
+  .rc.cur{box-shadow:0 0 0 2px var(--accent), inset 0 0 0 99px rgba(14,107,99,.10);color:var(--ink);filter:saturate(1.2)}
+  .rc.cur .l{color:var(--ink)}
+  .pairbox{display:flex;gap:4px}
+  .pairbox .rc{flex:1 1 0}
+  .part{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);line-height:1.6;word-break:break-all;border-top:1px dashed var(--line);padding-top:6px;margin-top:auto}
+  .part b{color:var(--accent);font-weight:600}
+
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  @media (max-width:640px){ .cols{grid-template-columns:1fr} .tap{display:none} }
+  @media (prefers-reduced-motion:reduce){ .tile.hit,.tile.hit .kv{animation:none} }
+</style>
+</head>
+<body>
+<div class="widget" id="fig">
+  <div class="cols">
+    <div class="col" data-col="native">
+      <div class="chd"><b>native next_n</b><span class="tag">2 行 / 读</span></div>
+      <div class="desc"><b>分组在编译期定</b>：同一请求的 (2j, 2j+1) 行静态成对，一个 next_n 一个模板实例。示例是请求 0 的 4 行。</div>
+      <div class="tile"><span class="kv">KV tile（一次 TMA / smem）</span><span class="rd">读 <b class="cnt">0</b> 次</span></div>
+      <div class="rws" id="r-native"></div>
+      <div class="part">atom 分组：<b>(0,1) (2,3)</b>　→ 2 个 atom，4 行</div>
+    </div>
+
+    <div class="col" data-col="varlen">
+      <div class="chd"><b>varlen</b><span class="tag amber">配对时 2 行 / 读</span></div>
+      <div class="desc"><b>分组看 indices</b>：从前向后贪心，相邻两行同请求就成对；跨请求不配，落单的行单独成 atom。示例是图 2 的 10 行。</div>
+      <div class="tile"><span class="kv">KV tile（一次 TMA / smem）</span><span class="rd">读 <b class="cnt">0</b> 次</span></div>
+      <div class="rws" id="r-varlen"></div>
+      <div class="part">atom 分组：<b>(0,1)(2,3) (4,5) (6,7)(8) (9)</b>　→ 6 个 atom，10 行</div>
+    </div>
+
+    <div class="col" data-col="flatten">
+      <div class="chd"><b>flatten</b><span class="tag">1 行 / 读</span></div>
+      <div class="desc"><b>每行一个 atom</b>：KV tile 按行重读一遍。同样是这 10 行，读的次数是 varlen 的近两倍。</div>
+      <div class="tile"><span class="kv">KV tile（一次 TMA / smem）</span><span class="rd">读 <b class="cnt">0</b> 次</span></div>
+      <div class="rws" id="r-flatten"></div>
+      <div class="part">atom 分组：<b>(0)(1)(2)(3)(4)(5)(6)(7)(8)(9)</b>　→ 10 个 atom，10 行</div>
+    </div>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+  var COLORS=['c0','c0','c0','c0','c1','c1','c2','c2','c2','c3'];
+  var LABELS=['行0','行1','行2','行3','行4','行5','行6','行7','行8','行9'];
+
+  // 三列的 atom 定义（行下标数组）
+  var defs={
+    native:{rows:[0,1,2,3], colorIdx:[0,0,0,0], atoms:[[0,1],[2,3]]},
+    varlen:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0,1],[2,3],[4,5],[6,7],[8],[9]]},
+    flatten:{rows:[0,1,2,3,4,5,6,7,8,9], colorIdx:[0,0,0,0,1,1,2,2,2,3], atoms:[[0],[1],[2],[3],[4],[5],[6],[7],[8],[9]]}
+  };
+
+  var cols={};
+  Object.keys(defs).forEach(function(name){
+    var d=defs[name];
+    var col=document.querySelector('.col[data-col="'+name+'"]');
+    var rws=document.getElementById('r-'+name);
+    var chips=[];
+    d.rows.forEach(function(r,i){
+      var el=document.createElement('div'); el.className='rc '+('c'+d.colorIdx[i]);
+      el.innerHTML='<span class="l">'+LABELS[i]+'</span>行 '+i;
+      rws.appendChild(el); chips.push(el);
+    });
+    cols[name]={el:col, chips:chips, tile:col.querySelector('.tile'), cnt:col.querySelector('.cnt'), atoms:d.atoms, p:0, reads:0};
+  });
+
+  function tick(){
+    Object.keys(cols).forEach(function(name){
+      var c=cols[name];
+      c.chips.forEach(function(ch){ ch.classList.remove('cur'); });
+      var atom=c.atoms[c.p];
+      atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
+      c.tile.classList.remove('hit'); void c.tile.offsetWidth; c.tile.classList.add('hit');
+      c.reads++;
+      c.cnt.textContent=c.reads;
+      c.p=(c.p+1)%c.atoms.length;
+      if (c.p===0) c.reads=0;   // 一轮读完，计数从头开始
+    });
+  }
+  function tickLoop(){
+    // 每轮开始时计数归零，避免累计数无穷大
+    tick();
+  }
+  var tickTimer=null;
+  function startTicks(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      // 静态：三列都显示第一个 atom
+      Object.keys(cols).forEach(function(name){
+        var c=cols[name]; var atom=c.atoms[0]; atom.forEach(function(ri){ c.chips[ri].classList.add('cur'); });
+      });
+      return;
+    }
+    tickTimer=setInterval(tickLoop, 1050);
+  }
+
+  var caps=[
+    '<b>native</b>　同一请求的 (2j, 2j+1) 行静态成对：一份 KV tile 读进 smem，2 行共用。宽度是模板参数，每个 next_n 一个实例。',
+    '<b>varlen</b>　配对由数据决定：相邻两行 indices 相同就 2 行一个 atom，否则单行。10 行只需 6 次 KV 读，一个模板覆盖任意宽度。',
+    '<b>flatten</b>　每行一个 atom：10 行要读 10 次 KV tile。它是 sm_120 未打 patch 时的默认路径，对 fixed decode 够用，对 adaptive 不够。',
+    '<b>共同点</b>　三种模式的 MMA 与归约完全相同——差别只在“哪几行共用一次 KV tile”，以及由谁决定这个分组。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+  var capOrder=['native','varlen','flatten','*'];
+  var s=0, capTimer=null;
+  function showCap(k){
+    s=(k+caps.length)%caps.length;
+    capEl.innerHTML=caps[s];
+    pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
+    Object.keys(cols).forEach(function(name){
+      cols[name].el.classList.toggle('focus', capOrder[s]===name);
+    });
+  }
+  function startCap(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { showCap(0); return; }
+    capTimer=setInterval(function(){ showCap(s+1); }, 4000);
+  }
+  root.addEventListener('click', function(){
+    if(capTimer) clearInterval(capTimer);
+    showCap(s+1); startCap();
+  });
+  showCap(0); startCap(); startTicks();
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

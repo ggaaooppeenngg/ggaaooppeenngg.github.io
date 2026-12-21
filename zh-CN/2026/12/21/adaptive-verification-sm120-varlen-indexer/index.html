@@ -21,15 +21,15 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
 
-    <meta name="description" content="投机解码的一步里，每个请求带 1 个 bonus token 加 k 个草稿 token 进模型验证。草稿越靠后接受率越低，固定 k 的验证于是总把算力花在大概率被拒的行上。把「每请求验几行」从配置常量改为由 GPU 每步决定，需要一条变长（varlen）的 indexer 路径——而这条路径在 sm_120 上被 vLLM 的两道能力门挡住。我们打了上游的两行 patch，用六个探针臂（av-0">
+    <meta name="description" content="投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU">
 <meta property="og:type" content="article">
 <meta property="og:title" content="自适应验证与 sm_120 上的变长 indexer——从一次 decode 步到内核调度">
 <meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/21/adaptive-verification-sm120-varlen-indexer/index.html">
 <meta property="og:site_name" content="ggaaooppeenngg">
-<meta property="og:description" content="投机解码的一步里，每个请求带 1 个 bonus token 加 k 个草稿 token 进模型验证。草稿越靠后接受率越低，固定 k 的验证于是总把算力花在大概率被拒的行上。把「每请求验几行」从配置常量改为由 GPU 每步决定，需要一条变长（varlen）的 indexer 路径——而这条路径在 sm_120 上被 vLLM 的两道能力门挡住。我们打了上游的两行 patch，用六个探针臂（av-0">
+<meta property="og:description" content="投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-21T06:10:00.000Z">
-<meta property="article:modified_time" content="2026-12-21T06:14:12.165Z">
+<meta property="article:modified_time" content="2026-12-21T06:27:08.118Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="推理优化">
@@ -125,7 +125,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E6%9C%80%E6%B5%85%E7%9A%84%E4%B8%80%E5%B1%82%EF%BC%9A%E4%B8%80%E6%AC%A1-decode-%E6%AD%A5%E9%87%8C%E6%9C%89%E4%BB%80%E4%B9%88"><span class="nav-number">2.</span> <span class="nav-text">1. 最浅的一层：一次 decode 步里有什么</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%90%8D%E8%AF%8D%E9%80%9F%E6%9F%A5"><span class="nav-number">2.1.</span> <span class="nav-text">名词速查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E7%AC%AC%E4%BA%8C%E5%B1%82%EF%BC%9Aindexer-%E6%89%93%E5%88%86%E7%9A%84%E4%B8%89%E7%A7%8D%E5%B8%83%E5%B1%80"><span class="nav-number">3.</span> <span class="nav-text">2. 第二层：indexer 打分的三种布局</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%9B%BA%E5%AE%9A%E9%95%BF%E5%BA%A6%EF%BC%88uniform%EF%BC%89"><span class="nav-number">3.1.</span> <span class="nav-text">2.1 固定长度（uniform）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%8F%98%E9%95%BF%EF%BC%88varlen%EF%BC%89"><span class="nav-number">3.2.</span> <span class="nav-text">2.2 变长（varlen）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-flatten%EF%BC%88%E4%BB%8A%E5%A4%A9-sm-120-%E6%B2%A1%E6%89%93-patch-%E6%97%B6%E7%9A%84%E5%AE%9E%E9%99%85%E8%B7%AF%E5%BE%84%EF%BC%89"><span class="nav-number">3.3.</span> <span class="nav-text">2.3 flatten（今天 sm_120 没打 patch 时的实际路径）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E4%B8%80%E4%B8%AA%E6%95%B0%E5%AD%97%E4%BE%8B%E5%AD%90"><span class="nav-number">3.4.</span> <span class="nav-text">2.4 一个数字例子</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E7%AC%AC%E4%B8%89%E5%B1%82%EF%BC%9A%E5%85%83%E6%95%B0%E6%8D%AE%E2%80%94%E2%80%94%E4%BB%8E-runner-%E5%88%B0-DeepGEMM"><span class="nav-number">4.</span> <span class="nav-text">3. 第三层：元数据——从 runner 到 DeepGEMM</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-K-cache-%E7%9A%84%E7%AE%A1%E7%90%86%EF%BC%88%E6%8A%9B%E5%BC%80%E8%AF%B7%E6%B1%82%E7%9C%8B%EF%BC%89"><span class="nav-number">4.1.</span> <span class="nav-text">3.4 K cache 的管理（抛开请求看）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E7%AC%AC%E5%9B%9B%E5%B1%82%EF%BC%9A%E5%86%85%E6%A0%B8%E6%B7%B1%E5%A4%84%E2%80%94%E2%80%94atom%E3%80%81persistent%E3%80%81%E5%9B%A0%E6%9E%9C"><span class="nav-number">5.</span> <span class="nav-text">4. 第四层：内核深处——atom、persistent、因果</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-atom-%E6%98%AF%E4%BB%80%E4%B9%88"><span class="nav-number">5.1.</span> <span class="nav-text">4.1 atom 是什么</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-persistent-%E8%B0%83%E5%BA%A6%EF%BC%88%E5%87%BA%E5%A4%84%EF%BC%9ADeepGEMM-%E7%9A%84-sm120-%E5%86%85%E6%A0%B8%E6%97%8F%EF%BC%89"><span class="nav-number">5.2.</span> <span class="nav-text">4.2 persistent 调度（出处：DeepGEMM 的 sm120 内核族）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-indices-indices-%E9%85%8D%E5%AF%B9"><span class="nav-number">5.3.</span> <span class="nav-text">4.3 indices&#x3D;&#x3D;indices 配对</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%9B%A0%E6%9E%9C%E6%80%8E%E4%B9%88%E8%90%BD"><span class="nav-number">5.4.</span> <span class="nav-text">4.4 因果怎么落</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E7%AC%AC%E4%BA%94%E5%B1%82%EF%BC%9Avarlen-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%83%BD%E8%BF%9B-CUDA-graph"><span class="nav-number">6.</span> <span class="nav-text">5. 第五层：varlen 为什么能进 CUDA graph</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E7%AC%AC%E5%85%AD%E5%B1%82%EF%BC%9AvLLM-%E7%9A%84%E4%B8%A4%E9%81%93%E8%83%BD%E5%8A%9B%E9%97%A8"><span class="nav-number">7.</span> <span class="nav-text">6. 第六层：vLLM 的两道能力门</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-supports-device-cpu-query-lens-mismatch"><span class="nav-number">7.1.</span> <span class="nav-text">6.1 supports_device_cpu_query_lens_mismatch</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-ALWAYS-%E6%98%AF%E4%BB%80%E4%B9%88"><span class="nav-number">7.2.</span> <span class="nav-text">6.2 ALWAYS 是什么</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E7%AC%AC%E4%B8%83%E5%B1%82%EF%BC%9Aadaptive-verification-%E7%9A%84%E5%8E%9F%E7%90%86"><span class="nav-number">8.</span> <span class="nav-text">7. 第七层：adaptive verification 的原理</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E5%8A%A8%E6%9C%BA"><span class="nav-number">8.1.</span> <span class="nav-text">7.1 动机</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E4%B8%80%E6%AC%A1%E5%AE%8C%E6%95%B4%E7%9A%84%E6%AD%A5"><span class="nav-number">8.2.</span> <span class="nav-text">7.2 一次完整的步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E4%B8%80%E4%B8%AA%E6%95%B0%E5%AD%97%E4%BE%8B%E5%AD%90"><span class="nav-number">8.3.</span> <span class="nav-text">7.3 一个数字例子</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%AE%9E%E8%B7%B5%EF%BC%9A%E9%98%BB%E7%A2%8D%E3%80%81%E6%94%B9%E5%8A%A8%E4%B8%8E%E6%8E%A2%E9%92%88%E5%AE%9E%E6%B5%8B"><span class="nav-number">9.</span> <span class="nav-text">8. 实践：阻碍、改动与探针实测</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E6%94%B9%E5%8A%A8%E9%9D%A2"><span class="nav-number">9.1.</span> <span class="nav-text">8.1 改动面</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E4%B9%8B%E5%89%8D%E6%8B%85%E5%BF%83%E7%9A%84-vs-%E5%AE%9E%E9%99%85"><span class="nav-number">9.2.</span> <span class="nav-text">8.2 之前担心的 vs 实际</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%85%AD%E4%B8%AA%E6%8E%A2%E9%92%88%E8%87%82"><span class="nav-number">9.3.</span> <span class="nav-text">8.3 六个探针臂</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E4%BB%A3%E4%BB%B7%E4%B8%8E%E6%9C%AA%E9%AA%8C%E8%AF%81%E9%A1%B9"><span class="nav-number">9.4.</span> <span class="nav-text">8.4 代价与未验证项</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E5%80%BC%E5%BE%97%E8%AE%B0%E4%BD%8F%E7%9A%84%E5%87%A0%E4%BB%B6%E4%BA%8B"><span class="nav-number">10.</span> <span class="nav-text">9. 值得记住的几件事</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E6%9C%80%E6%B5%85%E7%9A%84%E4%B8%80%E5%B1%82%EF%BC%9A%E4%B8%80%E6%AC%A1-decode-%E6%AD%A5%E9%87%8C%E6%9C%89%E4%BB%80%E4%B9%88"><span class="nav-number">2.</span> <span class="nav-text">1. 最浅的一层：一次 decode 步里有什么</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%90%8D%E8%AF%8D%E9%80%9F%E6%9F%A5"><span class="nav-number">2.1.</span> <span class="nav-text">名词速查</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E7%AC%AC%E4%BA%8C%E5%B1%82%EF%BC%9Aindexer-%E6%89%93%E5%88%86%E7%9A%84%E4%B8%89%E7%A7%8D%E5%B8%83%E5%B1%80"><span class="nav-number">3.</span> <span class="nav-text">2. 第二层：indexer 打分的三种布局</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%9B%BA%E5%AE%9A%E9%95%BF%E5%BA%A6%EF%BC%88uniform%EF%BC%89"><span class="nav-number">3.1.</span> <span class="nav-text">2.1 固定长度（uniform）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%8F%98%E9%95%BF%EF%BC%88varlen%EF%BC%89"><span class="nav-number">3.2.</span> <span class="nav-text">2.2 变长（varlen）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-flatten%EF%BC%88sm-120-%E6%9C%AA%E6%89%93-patch-%E6%97%B6%E7%9A%84%E9%BB%98%E8%AE%A4%E8%B7%AF%E5%BE%84%EF%BC%89"><span class="nav-number">3.3.</span> <span class="nav-text">2.3 flatten（sm_120 未打 patch 时的默认路径）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E4%B8%80%E4%B8%AA%E6%95%B0%E5%AD%97%E4%BE%8B%E5%AD%90"><span class="nav-number">3.4.</span> <span class="nav-text">2.4 一个数字例子</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E7%AC%AC%E4%B8%89%E5%B1%82%EF%BC%9A%E5%85%83%E6%95%B0%E6%8D%AE%E2%80%94%E2%80%94%E4%BB%8E-runner-%E5%88%B0-DeepGEMM"><span class="nav-number">4.</span> <span class="nav-text">3. 第三层：元数据——从 runner 到 DeepGEMM</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#K-cache-%E7%9A%84%E7%AE%A1%E7%90%86%EF%BC%9A%E9%A1%B5%E6%B1%A0%E4%B8%8E%E5%9D%97%E8%A1%A8"><span class="nav-number">4.1.</span> <span class="nav-text">K cache 的管理：页池与块表</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E7%AC%AC%E5%9B%9B%E5%B1%82%EF%BC%9A%E5%86%85%E6%A0%B8%E6%B7%B1%E5%A4%84%E2%80%94%E2%80%94atom%E3%80%81persistent%E3%80%81%E5%9B%A0%E6%9E%9C"><span class="nav-number">5.</span> <span class="nav-text">4. 第四层：内核深处——atom、persistent、因果</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-atom-%E6%98%AF%E4%BB%80%E4%B9%88"><span class="nav-number">5.1.</span> <span class="nav-text">4.1 atom 是什么</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-persistent-%E8%B0%83%E5%BA%A6"><span class="nav-number">5.2.</span> <span class="nav-text">4.2 persistent 调度</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-indices-indices-%E9%85%8D%E5%AF%B9"><span class="nav-number">5.3.</span> <span class="nav-text">4.3 indices &#x3D;&#x3D; indices 配对</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%9B%A0%E6%9E%9C%E6%80%8E%E4%B9%88%E8%90%BD"><span class="nav-number">5.4.</span> <span class="nav-text">4.4 因果怎么落</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E7%AC%AC%E4%BA%94%E5%B1%82%EF%BC%9Avarlen-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%83%BD%E8%BF%9B-CUDA-graph"><span class="nav-number">6.</span> <span class="nav-text">5. 第五层：varlen 为什么能进 CUDA graph</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E7%AC%AC%E5%85%AD%E5%B1%82%EF%BC%9AvLLM-%E7%9A%84%E4%B8%A4%E9%81%93%E8%83%BD%E5%8A%9B%E9%97%A8"><span class="nav-number">7.</span> <span class="nav-text">6. 第六层：vLLM 的两道能力门</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-supports-device-cpu-query-lens-mismatch"><span class="nav-number">7.1.</span> <span class="nav-text">6.1 supports_device_cpu_query_lens_mismatch</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-ALWAYS-%E6%98%AF%E4%BB%80%E4%B9%88"><span class="nav-number">7.2.</span> <span class="nav-text">6.2 ALWAYS 是什么</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E7%AC%AC%E4%B8%83%E5%B1%82%EF%BC%9Aadaptive-verification-%E7%9A%84%E5%8E%9F%E7%90%86"><span class="nav-number">8.</span> <span class="nav-text">7. 第七层：adaptive verification 的原理</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E5%8A%A8%E6%9C%BA"><span class="nav-number">8.1.</span> <span class="nav-text">7.1 动机</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E4%B8%80%E6%AC%A1%E5%AE%8C%E6%95%B4%E7%9A%84%E6%AD%A5"><span class="nav-number">8.2.</span> <span class="nav-text">7.2 一次完整的步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E4%B8%80%E4%B8%AA%E6%95%B0%E5%AD%97%E4%BE%8B%E5%AD%90"><span class="nav-number">8.3.</span> <span class="nav-text">7.3 一个数字例子</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E7%AC%AC%E5%85%AB%E5%B1%82%EF%BC%9A%E8%90%BD%E5%88%B0-sm-120-%E4%B8%8A%E8%A6%81%E8%BF%87%E5%93%AA%E4%BA%9B%E5%85%B3"><span class="nav-number">9.</span> <span class="nav-text">8. 第八层：落到 sm_120 上要过哪些关</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E9%9C%80%E8%A6%81%E6%94%B9%E7%9A%84%E5%9C%B0%E6%96%B9"><span class="nav-number">9.1.</span> <span class="nav-text">8.1 需要改的地方</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E9%80%90%E9%A1%B9%E6%A0%B8%E5%AF%B9"><span class="nav-number">9.2.</span> <span class="nav-text">8.2 逐项核对</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E9%85%8D%E7%BD%AE%E4%B8%8E%E5%BD%A2%E6%80%81%E7%BA%A6%E6%9D%9F"><span class="nav-number">9.3.</span> <span class="nav-text">8.3 配置与形态约束</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E4%BB%A3%E4%BB%B7%E4%B8%8E%E5%B7%B2%E7%9F%A5%E9%A3%8E%E9%99%A9"><span class="nav-number">9.4.</span> <span class="nav-text">8.4 代价与已知风险</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E5%80%BC%E5%BE%97%E8%AE%B0%E4%BD%8F%E7%9A%84%E5%87%A0%E4%BB%B6%E4%BA%8B"><span class="nav-number">10.</span> <span class="nav-text">9. 值得记住的几件事</span></a></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -218,7 +218,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：14:14:12" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
+      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：14:27:08" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -239,34 +239,36 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p>投机解码的一步里，每个请求带 1 个 bonus token 加 k 个草稿 token 进模型验证。草稿越靠后接受率越低，固定 k 的验证于是总把算力花在大概率被拒的行上。把「每请求验几行」从配置常量改为由 GPU 每步决定，需要一条变长（varlen）的 indexer 路径——而这条路径在 sm_120 上被 vLLM 的两道能力门挡住。我们打了上游的两行 patch，用六个探针臂（av-0…av-5）在自己的服务形态上重判：<strong>patch 本身中性；adaptive 在 k=7 下把固定宽度的性能坑填平（+45%），但只回到 k=3 基线，尚未达到采纳门槛。</strong></p>
+    <div class="post-body" itemprop="articleBody"><p>投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU 手里只剩一个总预算。本文沿着这条线往下走：从一次 decode 步里 indexer 在做什么开始，经过摊平的行布局、逐行元数据、内核里的 atom 与 persistent 调度、因果如何落地、CUDA graph，直到 vLLM 的两道能力门与 adaptive verification 的取舍逻辑，最后给出一份把 adaptive verification 落到 sm_120 上的前置条件核对清单。</p>
 <span id="more"></span>
 <style>
 .post-body .katex-display { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .post-body .katex-display > .katex { white-space: nowrap; }
 .post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
 .post-body .table-container { overflow-x: auto; position: relative; max-width: 100%; }
+.post-body iframe { border: none; display: block; }
 </style>
 <h2 id="先说结论">先说结论</h2>
-<p>DeepSeek-V4.1-Flash 在这套服务上以 TP4、EXL3 2-bit 权重、DSpark 投机解码（k=3）运行。投机验证的一步里，每个请求要验 1 个 bonus token + k 个草稿 token，共 1+k 行。草稿越靠后接受率越低（实测 k=3 三位分别为 0.82 / 0.59 / 0.39），所以固定 k 的验证会把算力花在大概率被拒的行上。</p>
-<p><strong>adaptive verification</strong> 的做法是：每步用 DSpark 置信头给出的草稿存活概率，在一个总行数预算内只验证「最值得验」的槽位；每请求验几行由设备端 top-k 决定（1…k+1 行不等）。这要求 indexer 的 paged MQA logits 内核走 <strong>变长（varlen）</strong> 路径：每行一个 token 的摊平布局、逐行 context 长度、逐行 block table，外加一张「行 → 请求」的 <code>indices</code> 表，全部设备端生成——因为「每请求几行」只有设备知道。</p>
-<p>sm_120 上这条路径被 vLLM 的两处能力门挡住（只看 family 100 / 90）。上游有一个两行的 patch 能打开它，但上游 2026-09 测成 net loss、默认不启用。本次用六个探针臂（av-0…av-5）在我们自己的形态上重判：</p>
 <ul>
-<li><strong>patch 本身是中性的</strong>：av-0（今天形态）→ av-1（只打 patch），decode 2793.6 → 2810.3 tok/s（+0.6 %），decode13 1124.8 → 1118.1（−0.6 %），启动时间、GSM8K 都不变。</li>
-<li><strong>adaptive 在 sm_120 上跑通了</strong>（0 错误、GSM8K 196–197/200、贪心只翻两个已知近 tie）；但快测收益还没到门：k=3 adaptive 的 decode +3.3 %、decode13 −1.9 %；k=7 adaptive 只回到 k=3 基线（2785.7），而固定 k=7 会掉到 1918.5（−31 %）——adaptive 把 k=7 拉回 +45 %，但没超过 k=3。</li>
-<li>所以：<strong>尚未采纳</strong>，决定留给后续形态调整或 std 窗。</li>
+<li><strong>固定宽度靠 CPU 预排，变长只能靠设备定</strong>：native 布局把 <code>next_n</code> 编进模板，一个宽度一个实例；一旦每请求验几行由设备端决定，CPU 手里只剩一个总预算，就必须改成“每行一个 token”的摊平布局，并配齐逐行 <code>context_lens</code>、逐行 <code>block_table</code> 与“行 → 请求”的 <code>indices</code>。</li>
+<li><strong>flatten 不够用</strong>：它同样是摊平布局，但每行一个 atom，同一份 KV tile 要按行重读；切分用的还是 CPU 侧的 <code>decode_lens_cpu.sum()</code>，只有均摊值时算不对。varlen 用 <code>indices</code> 把相邻的同请求行配成 2 行一个 atom，一个模板覆盖任意宽度。</li>
+<li><strong>sm_120 的阻碍只在两行谓词</strong>：<code>_supports_varlen_paged_mqa_logits</code> 与 <code>_supports_native_decode</code> 只认 family 100 / 90，把 120 加进去即可开启；<code>AttentionCGSupport.ALWAYS</code> 这一关本来就过。上游有这两行 patch，但上游实测为 net loss，默认不启用。</li>
+<li><strong>varlen 能与 CUDA graph 共存的原因</strong>：persistent 内核的 grid 固定为 SM 数，分工由 GPU 端元数据写进 <code>schedule_meta</code>，两处 <code>cudaGridDependencySynchronize</code> 在 GPU 上衔接；图按总 token 数 T 捕获，每步只改 buffer 内容。</li>
+<li><strong>adaptive 的权衡</strong>：用置信头给出的草稿存活概率（沿位置取累积积）做全局 top-b 选择，天然得到每请求的前缀；预算 b 由“期望接受数 ÷ 成本”的 argmax 决定。代价落在启动 profiling、图显存、每步图外的 CPU 开销与滞后一步的置信度上。</li>
 </ul>
-<p>下面由浅入深地讲清楚这件事：先看一次 decode 步里 indexer 在做什么，再进入布局、元数据、内核调度、CUDA graph、能力门、算法，最后是改动面与实测。</p>
+<p>下面的正文沿着一条由浅入深的阶梯展开：先看一次 decode 步里 indexer 在做什么，再依次是布局、元数据、内核里的 atom 与 persistent 调度、因果如何落地、CUDA graph、两道能力门、adaptive verification 的算法，最后是一份落到 sm_120 上的前置条件核对清单。</p>
 <h2 id="1-最浅的一层：一次-decode-步里有什么">1. 最浅的一层：一次 decode 步里有什么</h2>
-<p>模型每层由 MoE（384 个路由专家、top-6）和稀疏 MLA 注意力组成。稀疏注意力的意思是：每个 query token 不去看全部历史 KV，只看 <strong>top-2048</strong> 个历史位置。选这 2048 个位置的工作由 <strong>indexer</strong> 完成：</p>
+<p>模型每层由 MoE（384 个路由专家、top-6）与稀疏 MLA 注意力组成。所谓稀疏，是指每个 query token 不看全部历史 KV，只看其中 top-2048 个位置；挑出这 2048 个位置的工作由 <strong>indexer</strong> 完成：</p>
 <ol>
-<li>每行 query token 用 32 个 head × 128 维的 Q（32 个 query head 共享 1 个 KV head，所以叫 MQA），去和该请求<strong>全部历史 token</strong> 的 indexer K（1 个 head × 128 维，fp8 或 mxfp4 量化）做点积；</li>
-<li>32 个 head 的点积按每 head 一个权重做 <code>ReLU(x)·w</code> 求和，得到「这个 query 对该历史位置的分数」；</li>
+<li>每行 query token 取出 32 个 head、每 head 128 维的 Q（32 个 query head 共享 1 个 KV head，故称 MQA），与请求<strong>全部历史 token</strong> 的 indexer K（1 个 head × 128 维，fp8 或 mxfp4 量化）做点积；</li>
+<li>32 个 head 的点积按各自权重做 <code>ReLU(x)·w</code> 并求和，得到“该 query 对该历史位置的分数”；</li>
 <li>对分数取 top-2048，得到 <code>topk_indices</code>；</li>
 <li>主 MLA 注意力只对 <code>topk_indices</code> 指向的 KV 位置做注意力。</li>
 </ol>
-<p>KV cache 是<strong>分页</strong>（paged）的：物理池由块（page）组成，每块 128 个未压缩 token；每个请求的 <code>block_table</code> 把逻辑位置映到物理块号；<code>seq_len</code> 是请求的 KV 长度。</p>
-<p>投机解码（DSpark，k=3）时，一步里每个请求带 <strong>1 个 bonus token + k 个草稿 token</strong> 一起送进模型验证——即每个请求 <strong>1+k 行</strong> query。这 1+k 行都要过 indexer 打分（各看自己的因果前缀），再进主注意力。一步的总行数 <code>T = Σ(1+k)</code>（64 流时 256 行）。</p>
+<p>KV cache 是<strong>分页</strong>（paged）的：物理池按块管理，每块 128 个未压缩 token；每个请求的 <code>block_table</code> 把逻辑位置映射到物理块号，<code>seq_len</code> 记录该请求的 KV 长度。</p>
+<p>投机解码（DSpark，k=3）时，一步中每个请求带 1 个 bonus token 与 k 个草稿 token 一起送进模型验证，即每请求 1+k 行 query。这 1+k 行都要过 indexer 打分（各看自己的因果前缀），再进主注意力。一步的总行数 <code>T = Σ(1+k)</code>，64 路并发时是 256 行。</p>
+<p>图 1 把这一过程画成四段流水，点击画面或等它自动切换，都可以一步步看。</p>
+<iframe src="fig1-indexer-step.html" width="100%" height="440" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：一次 decode 步里 indexer 的四个阶段"></iframe>
 <h3 id="名词速查">名词速查</h3>
 <table>
 <thead>
@@ -281,16 +283,16 @@
 <td>32 个 query head 共享 1 个 KV head（K cache 只有 1 个 head）</td>
 </tr>
 <tr>
-<td>multi-row（多行）</td>
-<td>一个请求贡献多行 query（1+k 行验证行）对同一份 paged KV 打分；对照「每请求一行」的普通 decode</td>
+<td>多行（multi-row）</td>
+<td>一个请求贡献多行 query（1+k 行验证行）对同一份 paged KV 打分；对照“每请求一行”的普通 decode</td>
 </tr>
 <tr>
 <td>paged</td>
-<td>KV 按页存，页内 32/64/128/256 行；内核按页读</td>
+<td>KV 按页存，页内 32 / 64 / 128 / 256 行；内核按页读</td>
 </tr>
 <tr>
 <td>atom</td>
-<td>内核里共享一次 KV tile 读的一组 query 行（见 §5）</td>
+<td>内核里共享一次 KV tile 读的一组 query 行（见 §4）</td>
 </tr>
 <tr>
 <td>varlen</td>
@@ -298,7 +300,7 @@
 </tr>
 <tr>
 <td>bonus token</td>
-<td>每个验证步里请求必带、不依赖草稿的那 1 行（上一步采样结果）</td>
+<td>每个验证步里请求必带、不依赖草稿的那 1 行（上一步的采样结果）</td>
 </tr>
 <tr>
 <td>k / next_n</td>
@@ -310,27 +312,29 @@
 <h3 id="2-1-固定长度（uniform）">2.1 固定长度（uniform）</h3>
 <p>k=3 时每请求恰好 4 行，这是配置常量，CPU 知道。张量是规则的：</p>
 <ul>
-<li>Q <code>[B, next_n, 32, 128]</code>（<code>next_n = 1+k = 4</code>），B=请求数</li>
-<li><code>context_lens</code> <code>[B, next_n]</code>（2D）：<code>[b,j] = L_b − next_n + j + 1</code>，第 j 行看到的因果前缀长度</li>
-<li><code>block_table</code> <code>[B, max_blocks]</code>，每请求一行</li>
-<li>没有 <code>indices</code></li>
+<li>Q <code>[B, next_n, 32, 128]</code>（<code>next_n = 1+k = 4</code>），B 为请求数；</li>
+<li><code>context_lens</code> <code>[B, next_n]</code>（二维）：<code>[b, j] = L_b − next_n + j + 1</code>，第 j 行看到的因果前缀长度；</li>
+<li><code>block_table</code> <code>[B, max_blocks]</code>，每请求一行；</li>
+<li>没有 <code>indices</code>。</li>
 </ul>
 <p>DeepGEMM 走 <strong>native next_n</strong>：一个模板参数 <code>kNextN = next_n</code>，2 行一个 atom。</p>
 <h3 id="2-2-变长（varlen）">2.2 变长（varlen）</h3>
-<p>adaptive 下每请求的草稿数是设备端 top-k 决定的（1…k+1 行不等），CPU 只知道总预算。布局改成「每行一个 token」的摊平一维表：</p>
+<p>adaptive 下每请求的草稿数由设备端 top-k 决定（1 到 k+1 行不等），CPU 只知道总预算。布局于是改成“每行一个 token”的摊平一维表：</p>
 <ul>
-<li>Q <code>[T, 1, 32, 128]</code>，T = 总行数</li>
-<li><code>context_lens</code> <code>[T, 1]</code>：每行自己的因果长度（<code>seq[req] − t_req + 1 + i</code>）</li>
-<li><code>block_table</code> <code>[T, max_blocks]</code>：请求的块表行复制给它每一行</li>
-<li><code>indices</code> <code>[T]</code> int32：第 i 行属于哪个请求（padding 行给虚号）</li>
+<li>Q <code>[T, 1, 32, 128]</code>，T 为总行数；</li>
+<li><code>context_lens</code> <code>[T, 1]</code>：每行自己的因果长度（<code>seq[req] − t_req + 1 + i</code>）；</li>
+<li><code>block_table</code> <code>[T, max_blocks]</code>：请求的块表行复制给它名下的每一行；</li>
+<li><code>indices</code> <code>[T]</code> int32：第 i 行属于哪个请求（padding 行给虚号）。</li>
 </ul>
-<h3 id="2-3-flatten（今天-sm-120-没打-patch-时的实际路径）">2.3 flatten（今天 sm_120 没打 patch 时的实际路径）</h3>
-<p>也是 <code>[T,1,…]</code> 行布局，但 <code>kNextNAtom = 1</code>：每行一个 atom，KV tile 每行重读一遍；切分是 CPU-uniform 的（非 adaptive 时每请求都是 4 行，<code>_PREPARE_UNIFORM_DECODE_KERNEL</code> 快路径）。adaptive 下这条路不能用：它算实际行数用的是 CPU 的 <code>decode_lens_cpu.sum()</code>，而 CPU 只有均摊值。</p>
+<h3 id="2-3-flatten（sm-120-未打-patch-时的默认路径）">2.3 flatten（sm_120 未打 patch 时的默认路径）</h3>
+<p>flatten 也是 <code>[T, 1, …]</code> 的行布局，但 <code>kNextNAtom = 1</code>：每行一个 atom，KV tile 每行重读一遍；切分是 CPU-uniform 的（非 adaptive 时每请求都是 4 行，走 <code>_PREPARE_UNIFORM_DECODE_KERNEL</code> 快路径）。adaptive 之下这条路不能用：它算实际行数用的是 CPU 的 <code>decode_lens_cpu.sum()</code>，而 CPU 手里只有均摊值。</p>
 <h3 id="2-4-一个数字例子">2.4 一个数字例子</h3>
-<p>B=4 请求，k=3，预算 6 个草稿位，设备 top-k 分到草稿 <code>[3, 1, 2, 0]</code> → 行数 <code>[4, 2, 3, 1]</code>，T=10（固定 k=3 是 16 行）：</p>
+<p>设 B = 4 个请求，k = 3，预算 6 个草稿位；设备端 top-k 分给各请求的草稿数是 <code>[3, 1, 2, 0]</code>，相应的行数是 <code>[4, 2, 3, 1]</code>，合计 T = 10（固定 k=3 时是 16 行）：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">Q            [10, 1, 32, 128]</span><br><span class="line">indices      [0,0,0,0, 1,1, 2,2,2, 3]</span><br><span class="line">context_lens [97,98,99,100, 56,57, 78,79,80, 12]   （设 L = 100,57,80,12）</span><br><span class="line">block_table  bt[0]×4, bt[1]×2, bt[2]×3, bt[3]×1    （[10, max_blocks]）</span><br><span class="line">logits       [10, max_model_len]                     → topk_indices [10, 2048]</span><br></pre></td></tr></table></figure>
+<iframe src="fig2-layouts.html" width="100%" height="470" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 2：固定 k=3 的 16 行与 varlen 的 10 行"></iframe>
+<p>图 2 把上面的数字画成了行：左栏是每请求 4 行、共 16 行的固定布局；右栏是 varlen 之后 10 行的摊平布局，行按 <code>query_start_loc</code> 顺序排列，同色即同一请求，逐行的 <code>context_lens</code> 与 <code>indices</code> 都标在行上。二者之差，就是 adaptive 省下来的那 6 行。</p>
 <h2 id="3-第三层：元数据——从-runner-到-DeepGEMM">3. 第三层：元数据——从 runner 到 DeepGEMM</h2>
-<p><strong>公共输入</strong>（<code>CommonAttentionMetadata</code>）：<code>query_start_loc [num_reqs+1]</code>（行数前缀和，device；adaptive 下被设备端重写为真实分配，CPU 副本是均摊上界）、<code>seq_lens [num_reqs]</code>、<code>block_table_tensor [num_reqs, max_blocks]</code>。</p>
+<p><strong>公共输入</strong>（<code>CommonAttentionMetadata</code>）：<code>query_start_loc [num_reqs+1]</code>（行数前缀和，位于设备端；adaptive 下被设备端改写为真实分配，CPU 副本只是均摊上界）、<code>seq_lens [num_reqs]</code>、<code>block_table_tensor [num_reqs, max_blocks]</code>。</p>
 <p><strong>indexer 的 decode metadata</strong>（<code>DeepSeekV32IndexerDecodeMetadata</code>，<code>vllm/v1/attention/backends/mla/indexer.py:722</code>）：</p>
 <table>
 <thead>
@@ -354,21 +358,21 @@
 <tr>
 <td><code>decode_lens</code></td>
 <td><code>[B]</code></td>
-<td><code>[T]</code> 全 1</td>
+<td><code>[T]</code> 全为 1</td>
 </tr>
 <tr>
 <td><code>indices</code></td>
 <td><code>None</code></td>
-<td><code>[T]</code> 行→请求</td>
+<td><code>[T]</code>：行 → 请求</td>
 </tr>
 <tr>
 <td><code>schedule_metadata</code></td>
 <td><code>[num_sms+1, 2]</code> int32</td>
-<td>同形状（varlen 版调度器生成）</td>
+<td>同形状（由 varlen 版调度器生成）</td>
 </tr>
 <tr>
 <td><code>requires_padding</code></td>
-<td><code>min ≠ max</code> 时 True</td>
+<td><code>min ≠ max</code> 时为 True</td>
 <td>False</td>
 </tr>
 </tbody>
@@ -378,25 +382,25 @@
 <p><strong>DeepGEMM 调用</strong>（<code>sparse_attn_indexer.py:921</code>）：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">fp8_fp4_paged_mqa_logits(q=(Q, q_scale), kv_cache, weights,</span><br><span class="line">                         context_lens, block_table, schedule_meta,</span><br><span class="line">                         max_context_len, indices=None)</span><br></pre></td></tr></table></figure>
 <ul>
-<li><code>Q</code> fp8 <code>[T,1,32,128]</code>（uniform：<code>[B,next_n,32,128]</code>），<code>weights</code> fp32 <code>[T,32]</code></li>
-<li><code>kv_cache</code>：indexer 的 K 页池（见 §3.4）</li>
-<li>输出 <code>logits [T, max_model_len]</code>（fp32；topk 用 <code>deep_select</code> 时保留 bf16），列 ≥ 该行 context 的无效</li>
-<li>然后 top-k（<code>get_indexer_topk</code>）：<code>(logits [T, max_model_len], seq_lens, next_n, topk_indices [T, 2048], topk_tokens=2048, max_seq_len)</code> → <code>topk_indices_buffer</code></li>
+<li><code>Q</code> 为 fp8 <code>[T, 1, 32, 128]</code>（uniform 下是 <code>[B, next_n, 32, 128]</code>），<code>weights</code> 为 fp32 <code>[T, 32]</code>；</li>
+<li><code>kv_cache</code> 是 indexer 的 K 页池（见本节末尾）；</li>
+<li>输出 <code>logits [T, max_model_len]</code>（fp32；top-k 用 <code>deep_select</code> 时保留 bf16），列号不小于该行 context 的部分无效；</li>
+<li>随后 top-k（<code>get_indexer_topk</code>）：<code>(logits [T, max_model_len], seq_lens, next_n, topk_indices [T, 2048], topk_tokens=2048, max_seq_len)</code> → <code>topk_indices_buffer</code>。</li>
 </ul>
-<h3 id="3-4-K-cache-的管理（抛开请求看）">3.4 K cache 的管理（抛开请求看）</h3>
-<p>就是页池 + 块表，没有「请求」概念——请求只是 <code>block_table</code> 的一行和一个 <code>context_len</code>。</p>
+<h3 id="K-cache-的管理：页池与块表">K cache 的管理：页池与块表</h3>
+<p>抛开设请求：K cache 就是页池加块表，没有“请求”这个概念，请求只是 <code>block_table</code> 的一行和一个 <code>context_len</code>。</p>
 <ul>
-<li>一个物理块 = 128 个未压缩 token；块是 packed（block-outermost）布局：这个块里并排塞着模型的各个 KV source（各层 MLA latent 页、indexer K 页），块 stride 230400 B（fp8 indexer）/ 210240 B（mxfp4），indexer 页在块内固定 offset（ratio=1 的源 213120；ratio=2 的源 112320）。</li>
-<li>页格式：fp8 = 每 key 128 个 fp8 + 1 个 fp32 scale（132 B/key，segregated：先所有值再所有 scale）；mxfp4 = 64 B 打包值 + 4 个 UE8M0 scale 字节（68 B/key）。</li>
-<li><code>compress_ratio</code>（= 该 kv source 的 <code>tokens_per_state</code>）：indexer 的 K 由主压缩器 latent 派生（<code>k = k_norm(wk(latent))</code>），只在组边界 token 产出；ratio=1 的层一页 128 个 key，ratio=2 的层 64 个。读时 <code>seq_lens //= compress_ratio</code> 转成压缩行长度。</li>
-<li>写：<code>indexer_k_norm_rope_store</code>（Triton，融合 k_norm → RoPE → 量化 → 写页），按 <code>kv_slot_mapping</code> 写到页里。</li>
-<li>读：内核只看 <code>block_table</code> 行 + <code>context_len</code>，调度器从页 0 走到 <code>ceil(ctx/BLOCK_KV)</code>（<code>BLOCK_KV = min(PAGE_KV, 64)</code>），每段用块表取物理页号，TMA 描述符用真实 stride/offset。页的分配、前缀缓存、offload 都在 KV cache manager 层。</li>
+<li>一个物理块是 128 个未压缩 token；块为 packed（block-outermost）布局，块内并排塞着模型的各个 KV source（各层 MLA latent 页、indexer K 页），块 stride 为 230400 B（fp8 indexer）或 210240 B（mxfp4），indexer 页在块内有固定 offset（ratio=1 的源是 213120，ratio=2 的源是 112320）。</li>
+<li>页格式：fp8 是每 key 128 个 fp8 加 1 个 fp32 scale（132 B/key，segregated：先所有值、再所有 scale）；mxfp4 是 64 B 打包值加 4 个 UE8M0 scale 字节（68 B/key）。</li>
+<li><code>compress_ratio</code>（即该 KV source 的 <code>tokens_per_state</code>）：indexer 的 K 由主压缩器 latent 派生（<code>k = k_norm(wk(latent))</code>），只在组边界 token 处产出；ratio=1 的层一页 128 个 key，ratio=2 的层一页 64 个。读取时 <code>seq_lens //= compress_ratio</code>，换算成压缩行长度。</li>
+<li>写：<code>indexer_k_norm_rope_store</code>（Triton，融合 k_norm → RoPE → 量化 → 写页），按 <code>kv_slot_mapping</code> 写入页内。</li>
+<li>读：内核只看 <code>block_table</code> 行与 <code>context_len</code>；调度器从页 0 走到 <code>ceil(ctx / BLOCK_KV)</code>（<code>BLOCK_KV = min(PAGE_KV, 64)</code>），每段用块表取物理页号，TMA 描述符按真实 stride 与 offset 取数。页的分配、前缀缓存与 offload 都在 KV cache manager 层。</li>
 </ul>
 <h2 id="4-第四层：内核深处——atom、persistent、因果">4. 第四层：内核深处——atom、persistent、因果</h2>
 <h3 id="4-1-atom-是什么">4.1 atom 是什么</h3>
-<p><strong>atom = 内核里共享一次 KV tile 读的一组 query 行</strong>。sm120 的 <code>sm120_fp8_paged_mqa_logits</code> 每个 atom 一次 TMA 搬 <code>kNextNAtom × kNumHeads</code> 行 Q（2 行 × 32 head = 64 行 128 维）和对应的 weights；然后对每个 KV 页段（<code>BLOCK_KV</code> 行 K），把 atom 里的每行（<code>compute_and_store(Int&lt;kNextNAtom&gt;)</code> 循环 <code>qi</code>）对同一份 smem KV tile 做 fp8 MMA → ReLU×weight 归约 → 写 logits。</p>
+<p><strong>atom 是内核里共享一次 KV tile 读的一组 query 行</strong>。sm120 的 <code>sm120_fp8_paged_mqa_logits</code> 为每个 atom 用一次 TMA 搬入 <code>kNextNAtom × kNumHeads</code> 行 Q（2 行 × 32 head = 64 行 128 维）以及对应的 weights；然后对每个 KV 页段（<code>BLOCK_KV</code> 行 K），把 atom 里的每一行（<code>compute_and_store(Int&lt;kNextNAtom&gt;)</code> 循环 <code>qi</code>）对同一份 smem KV tile 做 fp8 MMA，再经 ReLU 与加权归约写出 logits。</p>
 <figure class="highlight cpp"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">static</span> <span class="keyword">constexpr</span> <span class="type">uint32_t</span> kNextNAtom = (kIsVarlen <span class="keyword">or</span> kNextN &gt;= <span class="number">2</span>) ? <span class="number">2</span> : <span class="number">1</span>;</span><br><span class="line"><span class="type">static</span> <span class="keyword">constexpr</span> <span class="type">uint32_t</span> kNumNextNAtoms = math::<span class="built_in">constexpr_ceil_div</span>(kNextN, kNextNAtom);</span><br></pre></td></tr></table></figure>
-<p>所以「atom 怎么凑」决定了 KV 复用倍数：</p>
+<p>可见“atom 怎么凑”直接决定了 KV 的复用倍数：</p>
 <table>
 <thead>
 <tr>
@@ -415,64 +419,70 @@
 </tr>
 <tr>
 <td>奇数宽度</td>
-<td><code>kPadOddN</code> 最后一个 atom 算 1 行</td>
-<td>不配对时 <code>compute_and_store(Int&lt;1&gt;)</code></td>
-<td>—</td>
+<td><code>kPadOddN</code> 让最后一个 atom 只算 1 行</td>
+<td>不配对时走 <code>compute_and_store(Int&lt;1&gt;)</code></td>
+<td>无</td>
 </tr>
 <tr>
 <td>KV 复用</td>
-<td>2 行/读</td>
-<td>2 行/读（配对时）</td>
-<td>1 行/读</td>
+<td>2 行 / 读</td>
+<td>2 行 / 读（配对时）</td>
+<td>1 行 / 读</td>
 </tr>
 </tbody>
 </table>
-<p>计算本身三种模式完全一样（同一套 MMA、同一套归约），区别只在「哪几行共用一个 KV tile」和「谁决定这个分组」。native 的分组是编译期常量（每个 next_n 一个模板实例）；varlen 的分组是数据相关的（<code>indices</code>），一个实例覆盖任意宽度——这是 adaptive 只能用 varlen 的原因。</p>
-<h3 id="4-2-persistent-调度（出处：DeepGEMM-的-sm120-内核族）">4.2 persistent 调度（出处：DeepGEMM 的 sm120 内核族）</h3>
-<p>全部在镜像的 <code>/usr/local/lib/python3.12/dist-packages/vllm/third_party/deep_gemm/include/deep_gemm/</code>：</p>
+<p>三种模式的计算本身完全一样：同一套 MMA，同一套归约。区别只在两处：哪几行共用一次 KV tile，以及由谁决定这个分组。native 的分组是编译期常量，每个 next_n 需要一个模板实例；varlen 的分组是数据相关的（看 <code>indices</code>），一个实例覆盖任意宽度。这正是 adaptive 只能用 varlen 的原因。</p>
+<iframe src="fig3-atoms.html" width="100%" height="620" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 3：native、varlen、flatten 三种 atom 组织方式下的 KV 复用"></iframe>
+<p>图 3 让三列同时向前跑：高亮的是“当前用到的那份 KV tile”，亮起的行是共用这一次读的 query 行。native 每次读固定服务 2 行；varlen 相邻同请求就服务 2 行、落单就服务 1 行；flatten 每次只服务 1 行。</p>
+<h3 id="4-2-persistent-调度">4.2 persistent 调度</h3>
+<p>出处是 DeepGEMM 的 sm120 内核族，全部位于镜像的 <code>/usr/local/lib/python3.12/dist-packages/vllm/third_party/deep_gemm/include/deep_gemm/</code>：</p>
 <ul>
-<li><code>scheduler/sm120_paged_mqa_logits.cuh</code>：<code>sm120_paged_mqa_logits_metadata</code> 内核 + <code>SM120PagedMQALogitsScheduler</code> 类（<code>fetch_next_task</code> / <code>refresh_num_kv_and_advance</code> / <code>atom_to_token_idx</code> / <code>atom_to_block_table_row</code>）</li>
-<li><code>impls/sm120_fp8_paged_mqa_logits.cuh</code>（与 fp4 同构）</li>
-<li>同族的 <code>sm90_*</code> / <code>sm100_*</code> 版本</li>
+<li><code>scheduler/sm120_paged_mqa_logits.cuh</code>：<code>sm120_paged_mqa_logits_metadata</code> 内核与 <code>SM120PagedMQALogitsScheduler</code> 类（<code>fetch_next_task</code>、<code>refresh_num_kv_and_advance</code>、<code>atom_to_token_idx</code>、<code>atom_to_block_table_row</code>）；</li>
+<li><code>impls/sm120_fp8_paged_mqa_logits.cuh</code>（与 fp4 版本同构）；</li>
+<li>同族的 <code>sm90_*</code>、<code>sm100_*</code> 版本。</li>
 </ul>
-<p><strong>persistent</strong> 的含义：<code>grid = kNumSMs</code> 固定（<code>blockIdx.x</code> 就是 SM 号），每个 CTA 用同一个 scheduler 循环取任务；不同输入只改 <code>schedule_meta [num_sms+1, 2]</code> 的内容（每 SM 一对 <code>(q_atom_idx, kv_split_idx)</code>），不改 launch 形状。分工在 GPU 上算：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">prefix_sum[atom] = Σ ceil_div(atom_ctx_len, SPLIT_KV)</span><br><span class="line">total = sum; q = total / kNumSMs; r = total % kNumSMs</span><br><span class="line">SM s 负责的段起点 seg_starts = s*q + (s &gt; kNumSMs−r ? s−(kNumSMs−r) : 0)</span><br><span class="line">   → 二分找到所属 atom → (q_atom_idx, kv_split_idx)</span><br></pre></td></tr></table></figure>
-<p>两个内核开头都有 <code>cudaGridDependencySynchronize()</code>（programmatic dependent launch），元数据内核与主内核在 GPU 上衔接，CPU 不需要读 context lens。<strong>固定 grid + GPU 元数据正是它能进 CUDA graph 的原因</strong>。</p>
-<h3 id="4-3-indices-indices-配对">4.3 <code>indices==indices</code> 配对</h3>
-<p><code>indices [T]</code> 是每行 query token 的请求号（<code>_indexer_decode_metadata_kernel</code> 从 <code>query_start_loc</code> 二分写入）：</p>
+<p><strong>persistent</strong> 的含义是：<code>grid = kNumSMs</code> 固定（<code>blockIdx.x</code> 就是 SM 号），每个 CTA 用同一个 scheduler 循环取任务；输入不同只改 <code>schedule_meta [num_sms+1, 2]</code> 的内容（每 SM 一对 <code>(q_atom_idx, kv_split_idx)</code>），不改 launch 形状。分工在 GPU 上算：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">prefix_sum[atom] = Σ ceil_div(atom_ctx_len, SPLIT_KV)</span><br><span class="line">total = sum;  q = total / kNumSMs;  r = total % kNumSMs</span><br><span class="line">SM s 负责的段起点 seg_starts = s*q + (s &gt; kNumSMs−r ? s−(kNumSMs−r) : 0)</span><br><span class="line">   → 二分找到所属 atom → (q_atom_idx, kv_split_idx)</span><br></pre></td></tr></table></figure>
+<p>元数据内核与主内核开头各有一处 <code>cudaGridDependencySynchronize()</code>（programmatic dependent launch），让两者在 GPU 上衔接，CPU 始终不需要读 context lens。<strong>固定 grid 加 GPU 元数据，正是 varlen 能进 CUDA graph 的原因。</strong></p>
+<p>图 4 把这条分工画了出来：上方是三张输入表与元数据内核，中间是 12 个段与 4 行 <code>schedule_meta</code>，下方是 4 个 CTA 各自领取的段。</p>
+<iframe src="fig4-persistent.html" width="100%" height="600" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 4：persistent 调度——总段数按 SM 均分，schedule_meta 只变内容"></iframe>
+<h3 id="4-3-indices-indices-配对">4.3 <code>indices == indices</code> 配对</h3>
+<p><code>indices [T]</code> 记录每行 query token 的请求号（<code>_indexer_decode_metadata_kernel</code> 从 <code>query_start_loc</code> 二分写入）：</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">valid = token &lt; actual_tokens</span><br><span class="line">indices[token] = req <span class="keyword">if</span> valid <span class="keyword">else</span> num_reqs + token - actual_tokens</span><br></pre></td></tr></table></figure>
-<p>行按 <code>query_start_loc</code> 顺序摊平，同一请求的行连续。配对逻辑出现在两处，规则相同——<strong>从前往后贪心，相邻两行请求号相同就 2 行一个 atom（前进 2），否则单行（前进 1）</strong>：</p>
+<p>行按 <code>query_start_loc</code> 顺序摊平，同一请求的行连续。配对逻辑出现在两处，规则相同：<strong>从前往后贪心，相邻两行请求号相同就 2 行一个 atom（前进 2），否则单行（前进 1）</strong>。</p>
 <figure class="highlight cpp"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 元数据内核（建 atom 表）</span></span><br><span class="line"><span class="keyword">while</span> (t &lt; batch_size) &#123;</span><br><span class="line">    varlen_atom_token_start[atom_count] = t;</span><br><span class="line">    is_paired = (t + <span class="number">1</span> &lt; batch_size <span class="keyword">and</span> indices[t] == indices[t + <span class="number">1</span>]);</span><br><span class="line">    varlen_atom_context_len[atom_count] = is_paired ? context_lens[t + <span class="number">1</span>] : context_lens[t];</span><br><span class="line">    t += is_paired ? <span class="number">2</span> : <span class="number">1</span>; ++atom_count;</span><br><span class="line">&#125;</span><br><span class="line"><span class="comment">// 设备端 scheduler</span></span><br><span class="line">is_paired = (q_atom_idx + <span class="number">1</span> &lt; batch_size <span class="keyword">and</span> indices[q_atom_idx] == indices[q_atom_idx + <span class="number">1</span>]);</span><br><span class="line">current_advance = is_paired ? <span class="number">2</span> : <span class="number">1</span>;</span><br><span class="line">ctx_len = is_paired ? context_lens[q_atom_idx + <span class="number">1</span>] : context_lens[q_atom_idx];</span><br></pre></td></tr></table></figure>
-<p>推论：一个 t 行的请求 → <code>ceil(t/2)</code> 个 atom（3 行 → [0,1]、[2]）；不同请求的行永不配对；padding 行的 <code>indices</code> 是递增唯一虚号（&gt;num_reqs）→ 永不配对，且其 context 为 0 → 调度器跳过。配对的 atom 用较大的 <code>context_lens[i+1]</code> 读 KV 段。</p>
+<p>由此可得三条推论：一个有 t 行的请求占 <code>ceil(t/2)</code> 个 atom（3 行就是 <code>[0,1]</code> 与 <code>[2]</code>）；不同请求的行永不配对；padding 行的 <code>indices</code> 是递增的唯一虚号（大于 <code>num_reqs</code>），既不配对，其 context 又为 0，调度器直接跳过。配对的 atom 用较大的 <code>context_lens[i+1]</code> 读 KV 段。</p>
 <h3 id="4-4-因果怎么落">4.4 因果怎么落</h3>
-<p>因果在这套稀疏注意力里不是一张二维 mask，而是一个<strong>前缀长度</strong>：</p>
+<p>在这套稀疏注意力里，因果不是一个二维 mask，而是一个<strong>前缀长度</strong>。</p>
 <ul>
-<li>验证批的 t 行就是请求最后 t 个位置（绝对位置 <code>p_i = L − t + i</code>）。第 i 行能看的 KV 是 <code>[0, p_i]</code>，长度 <code>p_i + 1 = L − t + 1 + i</code>——一个标量就完整描述了这一行的因果集。</li>
-<li>内核只用它决定读多少页段（atom 取最大那行）；最后一个 <code>BLOCK_KV=64</code> tile 里超出 <code>ctx_len</code> 的列照算照写。</li>
-<li><strong>top-k 时按每行 <code>row_ends</code> 截断</strong>（<code>vllm/model_executor/layers/indexer_topk.py:300</code>）：</li>
+<li>验证批的 t 行就是请求最后 t 个位置（绝对位置 <code>p_i = L − t + i</code>）。第 i 行能看的 KV 是 <code>[0, p_i]</code>，长度 <code>p_i + 1 = L − t + 1 + i</code>，一个标量就完整描述了这一行的因果集。</li>
+<li>内核只用它决定读多少页段（配对 atom 取较大那行），最后一个 <code>BLOCK_KV = 64</code> 的 tile 里超出 <code>ctx_len</code> 的列照算照写。</li>
+<li><strong>top-k 时按每行的 <code>row_ends</code> 截断</strong>（<code>vllm/model_executor/layers/indexer_topk.py:300</code>）：</li>
 </ul>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">if</span> seq_lens.numel() == num_rows:       <span class="comment"># varlen (T,1)，native (B,next_n)</span></span><br><span class="line">    row_ends = seq_lens.reshape(-<span class="number">1</span>)</span><br><span class="line"><span class="keyword">else</span>:</span><br><span class="line">    row_ends = (seq_lens.reshape(-<span class="number">1</span>,<span class="number">1</span>) - next_n + <span class="number">1</span> + arange(next_n)).clamp_(<span class="built_in">min</span>=<span class="number">0</span>).reshape(-<span class="number">1</span>)</span><br></pre></td></tr></table></figure>
-<p>所有 topk 后端（<code>deep_select</code>、FlashInfer <code>top_k_ragged_transform</code>、<code>cooperative</code>/<code>persistent_topk</code>、torch 参考等）都只在 <code>[0, row_end)</code> 里选，越界填 −1。<strong>因果就是在选择那一刻按行生效的</strong>。</p>
+<p>所有 top-k 后端（<code>deep_select</code>、FlashInfer 的 <code>top_k_ragged_transform</code>、<code>cooperative</code> / <code>persistent_topk</code>、torch 参考实现等）都只在 <code>[0, row_end)</code> 里选，越界位置填 −1。<strong>因果就是在选择那一刻按行生效的。</strong></p>
 <ul>
-<li>主稀疏 MLA 注意力对 topk 选出的 KV 位置做（FlashInfer trtllm batch decode，<code>block_tables = topk 物理槽位</code>，<code>sparse_mla_top_k = 2048</code>），不再需要 mask——选出来的位置已经全是因果范围内的。</li>
-<li>流水上是先把本步 token 的 indexer K 写进页，再打 logits，所以 <code>context_len = position + 1</code> 包含自己。</li>
+<li>主稀疏 MLA 注意力对 top-k 选出的 KV 位置做（FlashInfer trtllm batch decode，<code>block_tables</code> 为 top-k 物理槽位，<code>sparse_mla_top_k = 2048</code>），不再需要 mask，因为选出来的位置已经全在因果范围内。</li>
+<li>流水上先把本步 token 的 indexer K 写进页，再打 logits，所以 <code>context_len = position + 1</code> 已经把自己算在内。</li>
 </ul>
 <h2 id="5-第五层：varlen-为什么能进-CUDA-graph">5. 第五层：varlen 为什么能进 CUDA graph</h2>
-<p>图的 shape/地址固定，而 varlen 里变的只是 buffer 内容：</p>
+<p>图的 shape 与地址固定，而 varlen 之下变化的只是 buffer 的内容：</p>
 <ol>
-<li><strong>图按总 token 数 T 捕获</strong>（捕获列表 1…CG_MAX）；T = Σ non_draft + draft_budget 由 CPU 先算好（<code>get_num_tokens</code>），选覆盖 T 的捕获尺寸重放。每请求几行不进图：<code>query_start_loc</code>、<code>cu_num_logits</code>、<code>indices</code>、<code>decode_lens</code>、每行 context、展开块表都在地址固定的设备 buffer 里，每步原地改写（<code>reallocate_drafts</code> 写 qsl/cu_num_logits；<code>_indexer_decode_metadata_kernel</code> 写元数据；builder 返回同一批 buffer 的 view）。</li>
-<li><strong>内核 launch 形状不依赖每请求长度</strong>：DeepGEMM 是 persistent，<code>grid = #SM</code>；top-k 逐行；主稀疏 MLA 逐 token 行（<code>req_id_per_token</code> 是 device kernel 从 device qsl 算）；MoE/MLP 只看 T 行。</li>
-<li><strong>builder 声明 ALWAYS</strong>（见 §6.2），runner 用 <code>varlen_decode=True</code> 捕获变长 decode 那套图，<code>decode_query_len = k+1</code> 定每请求最大 query 宽和 sampler buffer 大小。</li>
-<li>限制：T ≤ 最大捕获尺寸（k=7 要 CG_MAX=512）；捕获尺寸越多图显存越多；超出退 piecewise/eager；图内不能 CPU 同步或动态分配。</li>
+<li><strong>图按总 token 数 T 捕获</strong>（捕获列表为 1 到 CG_MAX）。T = Σ non_draft + draft_budget，由 CPU 先行算好（<code>get_num_tokens</code>），重放时选覆盖 T 的捕获尺寸。每请求几行不进图：<code>query_start_loc</code>、<code>cu_num_logits</code>、<code>indices</code>、<code>decode_lens</code>、每行 context、展开后的块表都在地址固定的设备 buffer 里，每步原地改写（<code>reallocate_drafts</code> 写 qsl 与 <code>cu_num_logits</code>，<code>_indexer_decode_metadata_kernel</code> 写元数据，builder 返回同一批 buffer 的 view）。</li>
+<li><strong>内核的 launch 形状不依赖每请求长度</strong>：DeepGEMM 是 persistent 的，<code>grid = #SM</code>；top-k 逐行；主稀疏 MLA 逐 token 行（<code>req_id_per_token</code> 由设备端 kernel 从 device qsl 算出）；MoE 与 MLP 只看 T 行。</li>
+<li><strong>builder 声明 <code>ALWAYS</code></strong>（见 §6.2），runner 用 <code>varlen_decode=True</code> 捕获变长 decode 那一套图，<code>decode_query_len = k+1</code> 决定每请求最大 query 宽与 sampler buffer 大小。</li>
+<li>限制也在这里：T 不得超过最大捕获尺寸（k=7 需要 CG_MAX = 512）；捕获尺寸越多，图占的显存越多；超出后退回 piecewise 或 eager；图内不能有 CPU 同步与动态分配。</li>
 </ol>
+<iframe src="fig5-cudagraph.html" width="100%" height="420" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 5：同一张图重放，每步只改 device buffer 的内容"></iframe>
+<p>图 5 里左边这张图从捕获到重放始终不变；右边三步的每请求行数各不相同（<code>[4,2,3,1]</code>、<code>[3,3,2,2]</code>、<code>[4,3,2,1]</code>），但总行数同为 10，于是改写的只是 <code>query_start_loc</code> 与 <code>indices</code> 这两个 buffer 的内容，图的形状与地址一个字节都没有动。</p>
 <h2 id="6-第六层：vLLM-的两道能力门">6. 第六层：vLLM 的两道能力门</h2>
 <h3 id="6-1-supports-device-cpu-query-lens-mismatch">6.1 <code>supports_device_cpu_query_lens_mismatch</code></h3>
-<p>这是 <code>AttentionBackend</code> 的<strong>无参类方法</strong>（返回 bool，启动时评估一次的能力谓词），语义是「CPU 和 device 的 query 长度不一致时，这个后端还能不能算对」。adaptive 下 CPU 的 <code>query_start_loc_cpu</code> 只是均摊上界，device 的才是真实分配。</p>
+<p>这是 <code>AttentionBackend</code> 的一个<strong>无参类方法</strong>（返回 bool，启动时评估一次的能力谓词），语义是“CPU 与设备的 query 长度不一致时，这个后端还能不能算对”。adaptive 之下 CPU 的 <code>query_start_loc_cpu</code> 只是均摊上界，设备端的才是真实分配。</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># v1/attention/backends/mla/indexer.py</span></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">_supports_varlen_paged_mqa_logits</span>() -&gt; <span class="built_in">bool</span>:        <span class="comment"># :934</span></span><br><span class="line">    <span class="keyword">return</span> (is_cuda() <span class="keyword">and</span> is_device_capability_family(<span class="number">100</span>) <span class="keyword">and</span> has_deep_gemm())</span><br><span class="line"></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">_supports_flattened_device_query_lens</span>() -&gt; <span class="built_in">bool</span>:     <span class="comment"># :942</span></span><br><span class="line">    <span class="keyword">return</span> (is_cuda() <span class="keyword">and</span> is_device_capability_family(<span class="number">90</span>) <span class="keyword">and</span> has_deep_gemm())</span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">DeepseekV32IndexerBackend</span>(...):</span><br><span class="line"><span class="meta">    @classmethod</span></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">supports_device_cpu_query_lens_mismatch</span>(<span class="params">cls</span>) -&gt; <span class="built_in">bool</span>:   <span class="comment"># :276</span></span><br><span class="line">        <span class="keyword">return</span> _supports_varlen_paged_mqa_logits() <span class="keyword">or</span> _supports_flattened_device_query_lens()</span><br><span class="line"></span><br><span class="line"><span class="keyword">class</span> <span class="title class_">DeepseekV4IndexerBackend</span>(<span class="title class_ inherited__">DeepseekV32IndexerBackend</span>):</span><br><span class="line"><span class="meta">    @classmethod</span></span><br><span class="line">    <span class="keyword">def</span> <span class="title function_">supports_device_cpu_query_lens_mismatch</span>(<span class="params">cls</span>) -&gt; <span class="built_in">bool</span>:   <span class="comment"># :340</span></span><br><span class="line">        <span class="keyword">return</span> current_platform.is_rocm() <span class="keyword">or</span> <span class="built_in">super</span>().supports_device_cpu_query_lens_mismatch()</span><br></pre></td></tr></table></figure>
-<p>基类默认是 <code>not cls.is_ssm()</code>（主稀疏 MLA、SWA 逐 token 行，不消费每请求长度 → 默认 True）。调用链：<code>maybe_create_adaptive_verification_manager</code> → <code>attn_utils.get_query_lens_mismatch_unsupported_backend(attn_groups, checked_layer_names)</code> 遍历 group 调它，返回第一个 False 的 backend 名 → <code>ValueError</code> 拒绝启动 manager。sm120 上两个谓词都是 False → 门关。</p>
-<p><strong>要改的就是这两个谓词</strong>（把 family 120 加进 <code>_supports_varlen_paged_mqa_logits</code> 和 <code>_supports_native_decode</code>，上游 <code>tools/dsv41_sm120/patch_vllm_indexer_sm120.py</code> 原样两处替换）。第二处（<code>_supports_native_decode</code>）在 varlen=True 后近乎惰性：<code>use_native</code> 恒 False，<code>use_flattening</code> 的所有读取点都与 <code>supports_varlen</code> 或在一起（<code>:1001/:1484/:1649</code>）。</p>
+<p>基类默认是 <code>not cls.is_ssm()</code>：主稀疏 MLA 与 SWA 都是逐 token 行，不消费每请求长度，所以默认返回 True。调用链是 <code>maybe_create_adaptive_verification_manager</code> → <code>attn_utils.get_query_lens_mismatch_unsupported_backend(attn_groups, checked_layer_names)</code>，逐个 group 调用它，返回第一个 False 的 backend 名，随后以 <code>ValueError</code> 拒绝启动 manager。sm_120 上两个谓词都是 False，门就关着。</p>
+<p><strong>要改的正是这两个谓词</strong>：把 family 120 加进 <code>_supports_varlen_paged_mqa_logits</code> 与 <code>_supports_native_decode</code>，上游在 <code>tools/dsv41_sm120/patch_vllm_indexer_sm120.py</code> 里给出的正是这两处替换。第二处（<code>_supports_native_decode</code>）在 varlen 为 True 后近乎惰性：<code>use_native</code> 恒为 False，而 <code>use_flattening</code> 的读取点都与 <code>supports_varlen</code> 取了或（<code>:1001</code>、<code>:1484</code>、<code>:1649</code>）。</p>
 <h3 id="6-2-ALWAYS-是什么">6.2 <code>ALWAYS</code> 是什么</h3>
-<p><code>AttentionCGSupport</code>（<code>v1/attention/backend.py:554</code>）是 builder 声明「我的元数据能在 CUDA graph 里为哪类 batch 建出来」的四档枚举：</p>
+<p><code>AttentionCGSupport</code>（<code>v1/attention/backend.py:554</code>）是 builder 用来声明“我的元数据能在 CUDA graph 里为哪类 batch 建出来”的四档枚举：</p>
 <table>
 <thead>
 <tr>
@@ -487,201 +497,123 @@
 </tr>
 <tr>
 <td><code>UNIFORM_SINGLE_TOKEN_DECODE</code></td>
-<td>只支持每请求 query 长 1 的 decode 批</td>
+<td>只支持每请求 query 长为 1 的 decode 批</td>
 </tr>
 <tr>
 <td><code>UNIFORM_BATCH</code></td>
-<td>只支持所有请求 query 长度相同的批（依赖 CPU 已知的整齐布局，如 <code>[B,next_n]</code> reshape）</td>
+<td>只支持所有请求 query 长度相同的批（依赖 CPU 已知的整齐布局，如 <code>[B, next_n]</code> 的 reshape）</td>
 </tr>
 <tr>
 <td><code>ALWAYS</code></td>
-<td>任意 batch：混合 prefill/decode、每请求 query 长度各不相同</td>
+<td>任意 batch：混合 prefill 与 decode、每请求 query 长度各不相同</td>
 </tr>
 </tbody>
 </table>
-<p>runner 在 <code>init_attn_backend</code> 取所有 group 的最小值（<code>AttentionCGSupportInfo</code>）决定每类 batch 能否走 FULL 图。adaptive 启动时检查 <code>get_varlen_cudagraph_unsupported_backend(attn_groups, vllm_config, max_query_len = k+1)</code>：builder 要么 ALWAYS，要么给出 ≥k+1 的 <code>get_varlen_cudagraph_max_query_len</code> 界，否则 ValueError。</p>
-<p>我们模型三个 builder 的现状：主稀疏 MLA <code>DeepseekV4FlashInferSparseMLAMetadataBuilder</code> ALWAYS（<code>flashinfer_sparse.py:542</code>）；SWA <code>DeepseekSparseSWAFlashInferMetadataBuilder</code> ALWAYS（548）；indexer builder 在 <code>_supports_varlen_paged_mqa_logits() or _use_flattening()</code> 时 ALWAYS（<code>indexer.py:1001</code>，sm120 今天 flattening=True 所以已是 ALWAYS）。<strong>ALWAYS 这关本来就过</strong>；卡住的是 §6.1 的门。</p>
+<p>runner 在 <code>init_attn_backend</code> 里取所有 group 的最小值（<code>AttentionCGSupportInfo</code>），据此决定每类 batch 能否走 FULL 图。adaptive 启动时会检查 <code>get_varlen_cudagraph_unsupported_backend(attn_groups, vllm_config, max_query_len = k+1)</code>：builder 要么声明 <code>ALWAYS</code>，要么给出不小于 k+1 的 <code>get_varlen_cudagraph_max_query_len</code> 上界，否则抛 <code>ValueError</code>。</p>
+<p>这套模型的三个 builder 现状如下：主稀疏 MLA 的 <code>DeepseekV4FlashInferSparseMLAMetadataBuilder</code> 是 <code>ALWAYS</code>（<code>flashinfer_sparse.py:542</code>）；SWA 的 <code>DeepseekSparseSWAFlashInferMetadataBuilder</code> 是 <code>ALWAYS</code>（<code>:548</code>）；indexer builder 在 <code>_supports_varlen_paged_mqa_logits() or _use_flattening()</code> 成立时也是 <code>ALWAYS</code>（<code>indexer.py:1001</code>；sm_120 目前 flattening 为 True，所以已经是 <code>ALWAYS</code>）。<strong><code>ALWAYS</code> 这关本来就过，卡住的只有 §6.1 那一道门。</strong></p>
 <h2 id="7-第七层：adaptive-verification-的原理">7. 第七层：adaptive verification 的原理</h2>
 <h3 id="7-1-动机">7.1 动机</h3>
-<p>固定 k 的验证给每个请求都验满 k 个草稿，但越靠后的草稿接受率越低（实测 k=3：0.824 / 0.588 / 0.393；k=7 更陡）。把 k 提到 7，固定宽度的验证行数从 64×4=256 涨到 64×8=512，图上、步时上都要付代价（探针 av-4/av-5 实测 decode −31 %）。adaptive 要做的：<strong>每步在总行数预算内，按「该（请求，草稿位置）槽位被接受的概率」排序，只验最好的槽位</strong>。</p>
+<p>固定 k 的验证给每个请求都验满 k 个草稿，而草稿越靠后越难被接受：一个位置要被接受，它前面的位置必须先全部通过。k 一旦调大，验证行数按 k 线性上涨（每请求 1+k 行；64 路时 k=3 是 256 行，k=7 是 512 行），图、步时、启动与显存都要跟着付代价。adaptive verification 要做的，是在总行数预算内按“该槽位被接受的概率”排序，只验证最值得验的槽位。</p>
+<iframe src="fig6-adaptive.html" width="100%" height="920" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 6：按存活概率做全局 top-b 选择，结果天然是每请求的前缀"></iframe>
+<p>图 6 用 8 个请求、k=4 的示意数据演示这件事：每格是一个（请求，草稿位置）槽位，格高代表存活概率；预算 b 从 1 扫到 32，入选的是全局 survival 最高的 b 个槽位。因为同一请求的 survival 沿位置单调不增，全局 top-b 落到每个请求上必然是一段连续前缀——不会出现“验了第 3 个草稿却没验第 2 个”的情形。</p>
 <h3 id="7-2-一次完整的步">7.2 一次完整的步</h3>
 <ol>
-<li><strong>起草 + 置信度</strong>（<code>v1/worker/gpu/spec_decode/dspark/speculator.py:200-205</code>）：DSpark drafter 提议 k 个草稿的同时，训练过的置信头 <code>DSparkConfidenceHead</code>（<code>compute_confidence = torch.sigmoid(confidence_head(head_hidden, markov_embed))</code>，<code>nvidia/dspark.py:489</code>）给每个草稿位置一个接受概率 <code>c_&#123;r,j&#125;</code>，存 <code>draft_token_confidence_probs [R, k]</code>。<code>use_confidence_head = enable_adaptive_verification and head is not None</code>。</li>
-<li><strong>发布到 CPU</strong>（<code>model_runner.py:2307</code> → <code>record_confidences</code> 256-280）：写 GPU <code>_confidence_probs</code>，在独立 copy stream 上 D2H 拷进两个 <code>CpuGpuBuffer</code> 之一并记 CUDA event。双槽是为了不阻塞：下一步调度读上一次已同步的那份（stale 一 publish）；新请求槽位重置 1.0。</li>
-<li><strong>调度时定预算</strong>（<code>get_num_tokens</code> 282-350）：
+<li><strong>起草与置信度</strong>（<code>v1/worker/gpu/spec_decode/dspark/speculator.py:200-205</code>）：DSpark drafter 提议 k 个草稿的同时，训练过的置信头 <code>DSparkConfidenceHead</code>（<code>compute_confidence = torch.sigmoid(confidence_head(head_hidden, markov_embed))</code>，<code>nvidia/dspark.py:489</code>）给每个草稿位置一个接受概率 <code>c_&#123;r,j&#125;</code>，存进 <code>draft_token_confidence_probs [R, k]</code>。<code>use_confidence_head = enable_adaptive_verification and head is not None</code>。</li>
+<li><strong>发布到 CPU</strong>（<code>model_runner.py:2307</code> 的 <code>record_confidences</code>，256-280）：写 GPU 的 <code>_confidence_probs</code>，在独立 copy stream 上做 D2H 拷进两个 <code>CpuGpuBuffer</code> 之一并记 CUDA event。用双槽是为了不阻塞：下一步调度读上一次已同步的那份（滞后一 publish）；新请求的槽位重置为 1.0。</li>
+<li><strong>调度时定预算</strong>（<code>get_num_tokens</code>，282-350）：
 <ul>
-<li>生存概率 <code>survival_&#123;r,j&#125; = Π_&#123;i≤j&#125; c_&#123;r,i&#125;</code>（cumprod，只有 <code>j &lt; scheduled_drafts_r</code> 有效），全部槽位降序排成 scores；</li>
-<li><code>max_draft_budget = min(Σ scheduled_drafts, max_total_logits − R×bonus)</code>（<code>max_total_logits = get_max_chunk_logits(vocab_size)</code>：验证 logits 必须落在一个 chunk 里，chunked 路径不支持 adaptive）；</li>
-<li>成本表：启动时 <code>batches_to_profile(capture_sizes)</code> 对每个捕获 token 数（及尾部尺寸）× <code>_PROFILE_REPLAYS=5</code> 跑 <code>_dummy_run</code>，中位数得 <code>draft_cost[num_reqs]</code>、<code>verify_cost[num_tokens]</code>；捕获上限以下是阶跃函数（图 pad 到下一捕获尺寸），以上线性插值；TP 组广播；</li>
+<li>生存概率 <code>survival_&#123;r,j&#125; = Π_&#123;i≤j&#125; c_&#123;r,i&#125;</code>（cumprod，只有 <code>j &lt; scheduled_drafts_r</code> 有效），把全部槽位降序排成 scores；</li>
+<li><code>max_draft_budget = min(Σ scheduled_drafts, max_total_logits − R×bonus)</code>，其中 <code>max_total_logits = get_max_chunk_logits(vocab_size)</code>：验证 logits 必须落在一个 chunk 里，chunked 路径不支持 adaptive；</li>
+<li>成本表：启动时 <code>batches_to_profile(capture_sizes)</code> 对每个捕获 token 数（及尾部尺寸）各跑 <code>_PROFILE_REPLAYS = 5</code> 次 <code>_dummy_run</code>，取中位数得到 <code>draft_cost[num_reqs]</code> 与 <code>verify_cost[num_tokens]</code>；捕获上限以下是阶跃函数（图会 pad 到下一个捕获尺寸），以上线性插值；结果在 TP 组内广播；</li>
 <li><code>draft_budget = argmax_b (R_sampling + Σ_&#123;top b&#125; survival) / (draft_cost[R] + verify_cost[non_draft + b])</code>；</li>
-<li>返回 <code>Σ non_draft + draft_budget</code> 作为本步 num_scheduled_tokens。</li>
+<li>返回 <code>Σ non_draft + draft_budget</code> 作为本步的 <code>num_scheduled_tokens</code>。</li>
 </ul>
 </li>
-<li><strong>CPU 侧占位</strong>（<code>compact_batch</code> 352-390）：把预算<strong>均摊</strong>给各 verification 请求（<code>budget // n</code>，余数 +1）重算 CPU 的 <code>num_scheduled_tokens</code>/<code>cu_num_logits_np</code>——只用于 CPU buffer/上界。</li>
-<li><strong>设备端真正分配</strong>（<code>reallocate_drafts</code> 392-448）：
+<li><strong>CPU 侧占位</strong>（<code>compact_batch</code>，352-390）：把预算<strong>均摊</strong>给各 verification 请求（<code>budget // n</code>，余数各加 1），重算 CPU 的 <code>num_scheduled_tokens</code> 与 <code>cu_num_logits_np</code>——只用于 CPU buffer 与上界。</li>
+<li><strong>设备端真正分配</strong>（<code>reallocate_drafts</code>，392-448）：
 <ul>
-<li><code>_assign_draft_token_budget_compiled</code>（torch.compile，46-78）：<code>survival = probs[idx_mapping].cumprod(dim=1)</code>，越界 −inf，<code>topk(draft_budget)</code> 选赢家写回每请求计数。survival 沿位置单调降 → 全局 topk 一定取每请求<strong>前缀</strong>；</li>
-<li>写真实边界：<code>cu_num_logits[r+1] = Σ(admitted_i + bonus)</code>、<code>query_start_loc[1:r+1] = Σ(admitted_i + non_draft_i)</code>，尾部填 num_tokens。</li>
+<li><code>_assign_draft_token_budget_compiled</code>（torch.compile，46-78）：<code>survival = probs[idx_mapping].cumprod(dim=1)</code>，越界置 −inf，<code>topk(draft_budget)</code> 选出赢家并写回每请求的计数。survival 沿位置单调降，所以全局 top-k 一定取每请求的前缀；</li>
+<li>写真实边界：<code>cu_num_logits[r+1] = Σ(admitted_i + bonus)</code>，<code>query_start_loc[1:r+1] = Σ(admitted_i + non_draft_i)</code>，尾部填 <code>num_tokens</code>。</li>
 </ul>
 </li>
-<li><strong>验证前向</strong>（FULL 图重放）：T 已知，每请求 1…k+1 行只有 device 知道；metadata builder 全部从 device qsl 建（§5、§6）。</li>
-<li><strong>拒绝采样</strong>：<code>cu_num_generated_tokens = cu_num_logits.clone()</code>（device 边界，<code>rejection_sampler.py:211</code>），每请求 logits 段 = 1+admitted 行；chunked-logprob 路径 <code>assert not enable_adaptive_verification</code>（budget 0 时 CPU 边界精确 → 单 chunk）。</li>
-<li><strong>闭环</strong>：抽完样，drafter 提议下一批草稿 + 置信度 → <code>record_confidences</code>。</li>
+<li><strong>验证前向</strong>（重放 FULL 图）：T 已知，每请求 1 到 k+1 行只有设备知道；metadata builder 全部从 device qsl 建（§5、§6）。</li>
+<li><strong>拒绝采样</strong>：<code>cu_num_generated_tokens = cu_num_logits.clone()</code>（设备边界，<code>rejection_sampler.py:211</code>），每请求的 logits 段是 1+admitted 行；chunked-logprob 路径有 <code>assert not enable_adaptive_verification</code>（预算为 0 时 CPU 边界精确，退化为单 chunk）。</li>
+<li><strong>闭环</strong>：抽完样，drafter 提议下一批草稿与置信度，回到 <code>record_confidences</code>。</li>
 </ol>
 <h3 id="7-3-一个数字例子">7.3 一个数字例子</h3>
-<p>64 请求，k=7，<code>CG_MAX=512</code>。设预算选到 320 行 → non_draft=64 → draft_budget=256（候选池 64×7=448）。某高置信请求 A 的 c=[.95,.9,.85,.8,.7,.5,.3] → survival=[.95,.855,.727,.582,.407,.204,.061]；低置信请求 B 的 c=[.5,.2,…] → survival=[.5,.1,…]。全局取 survival 最高的 256 个槽位：A 保留 7 个草稿，B 保留 1 个或 0 个——每请求是连续前缀。于是一步 T=320 行，A 得到 8 个 logits（1+7），B 得到 2 个（1+1），<code>cu_num_logits</code> 就是这些的前缀和；<code>query_start_loc</code> 是同一结构的行边界。验证行的 <code>context_lens</code> 逐行递增 1（A 的 8 行 = L_A−7…L_A）。</p>
-<h2 id="8-实践：阻碍、改动与探针实测">8. 实践：阻碍、改动与探针实测</h2>
-<h3 id="8-1-改动面">8.1 改动面</h3>
+<p>64 个请求，k=7，<code>CG_MAX = 512</code>。设预算定在 320 行，则 non_draft 为 64 行、draft_budget 为 256（候选池 64×7 = 448 个槽位）。高置信请求 A 的置信度为 <code>[.95,.9,.85,.8,.7,.5,.3]</code>，survival 为 <code>[.95,.855,.727,.582,.407,.204,.061]</code>；低置信请求 B 的置信度为 <code>[.5,.2,…]</code>，survival 为 <code>[.5,.1,…]</code>。全局取 survival 最高的 256 个槽位，A 的 7 个草稿全部保留，B 只保留 1 个甚至 0 个——每个请求留下的都是连续前缀。于是这一步 T = 320 行，A 得到 8 个 logits（1+7），B 得到 2 个（1+1），<code>cu_num_logits</code> 就是这些的前缀和，<code>query_start_loc</code> 是同一结构的行边界；验证行的 <code>context_lens</code> 逐行递增 1（A 的 8 行对应 <code>L_A − 7</code> 到 <code>L_A</code>）。</p>
+<h2 id="8-第八层：落到-sm-120-上要过哪些关">8. 第八层：落到 sm_120 上要过哪些关</h2>
+<h3 id="8-1-需要改的地方">8.1 需要改的地方</h3>
 <ul>
-<li><strong>vLLM 核心</strong>：<code>indexer.py</code> 两处能力位替换（上游 patch）。没有要写的内核：DeepGEMM 2.8.1 的 sm120 varlen/native paged MQA logits 就在镜像里，op 测试 20/20 通过（fp8，native next_n 1/2/6 + varlen 1…6 行/请求，ref 差 ~2.5e-6，64/128 页逐位一致）。</li>
-<li><strong>配置</strong>（若采纳）：<code>--speculative-config</code> 的 <code>enable_adaptive_verification: true</code>（现在写死 false）；block 验证（FLy+adaptive 未验）；k=7 需要 CG_MAX 512、P2P_AR 512；xmoe flat 320 行 / mHC overlap 384 / P2P 256 是行数上限（越过走慢路径，cost 表能看到台阶）；启动 profiling 时间变长。</li>
-<li><strong>vllm-moet 分叉</strong>：&gt;4096 行的 eager 混合步里 <code>moet_prefill_pipe.py::plan</code> 用 CPU 均摊 <code>query_start_loc_np</code> 切组/规划 replay，而 device 实际不均摊 → 理论上的正确性风险；device 侧 replay kernel（<code>_gather_replay_batch_kernel</code> 等）用的是 device qsl，没问题。探针没撞上（GSM8K 过、0 错），但未针对性证明。</li>
+<li><strong>vLLM 核心</strong>：只有 <code>indexer.py</code> 里那两处能力谓词（上游 patch 已给出，原样两处替换）。</li>
+<li><strong>内核</strong>：不用新写。DeepGEMM 2.8.1 镜像已带 sm120 的 varlen 与 native paged MQA logits 内核，op 接口按 §3 的签名直接可调。</li>
 </ul>
-<h3 id="8-2-之前担心的-vs-实际">8.2 之前担心的 vs 实际</h3>
+<h3 id="8-2-逐项核对">8.2 逐项核对</h3>
 <table>
 <thead>
 <tr>
-<th>担心</th>
-<th>结果</th>
+<th>前提</th>
+<th>结论与理由</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>indexer 能力门在 sm120 为 False</td>
-<td><strong>唯一必需的改动</strong>（两行 patch）</td>
+<td>indexer 能力谓词在 sm_120 为 False</td>
+<td>唯一必需的改动：两行谓词加入 family 120</td>
 </tr>
 <tr>
-<td>主稀疏注意力在 sm120 缺 varlen/图支持</td>
-<td>不用改：DSv4.1 用 <code>DeepseekV4FlashInferSM120Attention</code> → <code>DeepseekV4FlashInferMLASparseBackend</code> + ALWAYS builder，逐 token 行，不消费 qsl</td>
+<td>主稀疏注意力在 sm_120 缺 varlen 或图支持</td>
+<td>无需改动：DSv4.1 走 <code>DeepseekV4FlashInferSM120Attention</code> → <code>DeepseekV4FlashInferMLASparseBackend</code> + <code>ALWAYS</code> builder，逐 token 行，不消费 qsl</td>
 </tr>
 <tr>
-<td>SWA / indexer builder 是 UNIFORM_BATCH</td>
-<td>SWA ALWAYS；indexer 在 flattening/varlen 下已是 ALWAYS</td>
+<td>SWA 与 indexer builder 的图档位</td>
+<td>SWA 已是 <code>ALWAYS</code>；indexer 在 flattening / varlen 下亦是 <code>ALWAYS</code></td>
 </tr>
 <tr>
-<td>DeepGEMM sm120 没 varlen/多行内核</td>
-<td>镜像 2.8.1 有，op 测试 20/20</td>
+<td>DeepGEMM sm_120 是否有 varlen 与多行内核</td>
+<td>2.8.1 镜像已带，fp8 与 fp4 同构</td>
 </tr>
 <tr>
-<td>DSpark 置信头缺失</td>
-<td>包里有 <code>mtp.2.confidence_head.proj</code>，路径完整</td>
+<td>DSpark 置信头是否存在</td>
+<td>权重含 <code>mtp.2.confidence_head.proj</code>，路径完整</td>
 </tr>
 <tr>
-<td>draft 循环 metadata 更新不支持</td>
-<td>SWA/indexer 支持；主稀疏 MLA 退 eager 重建（正确，今天也这样）</td>
+<td>draft 循环里的 metadata 更新</td>
+<td>SWA 与 indexer 支持；主稀疏 MLA 退 eager 重建（当前形态本也如此）</td>
 </tr>
 <tr>
-<td>vLLM 配置门（full graph / 无 LoRA / 无 PP / 无 batch-sharded / V2）</td>
-<td>全部满足</td>
+<td>vLLM 配置门</td>
+<td>需满足：full graph、无 LoRA、无 PP、无 batch-sharded、V2</td>
 </tr>
 <tr>
-<td>上游测过 net loss</td>
-<td>唯一的反面证据，探针就是重判它</td>
+<td>上游的反面证据</td>
+<td>上游测过同一条路，判为 net loss，默认不启用——这是唯一需要注意的反面证据</td>
 </tr>
 </tbody>
 </table>
-<h3 id="8-3-六个探针臂">8.3 六个探针臂</h3>
-<p>快测口径：decode = 64 流；decode13 = 128K prompt、13 流；GSM8K 200；16 题贪心。</p>
-<table>
-<thead>
-<tr>
-<th>arm</th>
-<th>内容</th>
-<th>boot s</th>
-<th>decode</th>
-<th>decode13</th>
-<th>GSM8K</th>
-<th>贪心 sha</th>
-<th>错</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>av-0</td>
-<td>今天形态（k=3 fly）</td>
-<td>465</td>
-<td>2793.6</td>
-<td>1124.8</td>
-<td>197/200</td>
-<td>f22f7591</td>
-<td>0</td>
-</tr>
-<tr>
-<td>av-1</td>
-<td>+patch，k=3 fly</td>
-<td>465</td>
-<td>2810.3</td>
-<td>1118.1</td>
-<td>197/200</td>
-<td>5fa986c7</td>
-<td>0</td>
-</tr>
-<tr>
-<td>av-2</td>
-<td>+patch，k=3 block，adaptive</td>
-<td>460</td>
-<td>2885.7</td>
-<td>1103.5</td>
-<td>196/200</td>
-<td>3a9f915c</td>
-<td>0</td>
-</tr>
-<tr>
-<td>av-3</td>
-<td>+patch，k=7 block，adaptive，CG512</td>
-<td>481</td>
-<td>2785.7</td>
-<td>1095.0</td>
-<td>196/200</td>
-<td>3a9f915c</td>
-<td>0</td>
-</tr>
-<tr>
-<td>av-4</td>
-<td>+patch，k=7 block，固定，CG512</td>
-<td>586</td>
-<td>1918.5</td>
-<td>946.2</td>
-<td>196/200</td>
-<td>3a9f915c</td>
-<td>0</td>
-</tr>
-<tr>
-<td>av-5</td>
-<td>原 indexer，k=7 block，固定，CG512</td>
-<td>585</td>
-<td>1938.2</td>
-<td>935.9</td>
-<td>197/200</td>
-<td>3a9f915c</td>
-<td>0</td>
-</tr>
-</tbody>
-</table>
-<p>读法：</p>
+<h3 id="8-3-配置与形态约束">8.3 配置与形态约束</h3>
 <ul>
-<li><strong>av-1 vs av-0 = patch 单独</strong>：中性（+0.6 % / −0.6 %），启动不变。16 题贪心只翻两个已知近 tie（Q9 <code>$12</code>↔<code>12</code>，Q12 散文结尾三种变体），不是精度问题。</li>
-<li><strong>av-3 vs av-4 = adaptive 在 k=7 下的净收益</strong>：+45 %（2785.7 vs 1918.5）——但它只是把固定 k=7 的代价（512 行/步、tpot 25.6 ms）收回 k=3 的水平（tpot 16.3 ms）。</li>
-<li><strong>av-2 vs av-0 = k=3 + block + adaptive 合并</strong>：decode +3.3 %、decode13 −1.9 %；同时换了 block/fly 两个因素，无法拆分。每位置接受率从 fly 的 0.824/0.588/0.393 降到 0.753/0.497/0.292（block 的接受规则不同），gen/it 从 36.2 降到 34.4。</li>
-<li><strong>av-4 vs av-5 = patch 在 k=7 固定下</strong>：−1 %（中性偏负）。</li>
-<li>门槛（同 step 时 tokens/step +≥8 % 或 decode +≥5 %）<strong>未达到</strong>。</li>
+<li><code>--speculative-config</code> 里的 <code>enable_adaptive_verification: true</code>（默认写死 false）。</li>
+<li>k=7 需要 CG_MAX = 512、P2P_AR = 512；xmoe flat 320 行、mHC overlap 384、P2P 256 是行数上限，越过会走慢路径（成本表上能看到台阶）。</li>
+<li>启动时对每个捕获尺寸各做 5 遍 profiling：捕获尺寸越多，启动越慢、图显存越多。</li>
+<li>block 验证与 adaptive 的组合（FLy + adaptive）尚无验证记录。</li>
 </ul>
-<h3 id="8-4-代价与未验证项">8.4 代价与未验证项</h3>
+<h3 id="8-4-代价与已知风险">8.4 代价与已知风险</h3>
 <ul>
-<li>patch 改变所有 sm120 decode（不只 adaptive 的步），av-1 实测中性；副作用只有近 tie 贪心翻转，16 题 sha 不再能作为严格一致性对照。</li>
-<li>adaptive 的启动 +16 s（k=7，更多捕获尺寸 ×5 遍 profiling）；k=7 需要更大的图显存（服务形态 80.3/83.1 GiB 峰值，采纳前要测余量）；每步图外 CPU 开销（<code>get_num_tokens</code>、<code>compact_batch</code>、<code>reallocate_drafts</code> 的编译 kernel + H2D、<code>record_confidences</code> 的异步 D2H + 事件同步），可能是 decode13 掉 2–3 % 的来源。</li>
-<li>预算读 stale 置信度（滞后一 publish），头校准差/新请求重置 1.0 会押错槽位（只损吞吐不损正确性）。</li>
-<li>尚未验证：FLy+adaptive；混合步 pipe 规划器在 device 不均摊 qsl 下的行为。</li>
+<li><strong>打开能力位会改变所有 sm_120 decode 的走法</strong>，不只是 adaptive 的步：普通 decode 不再走 flatten，而走 native next_n 或 varlen。计算与归约相同，但模板实例与累加顺序未必逐位一致，近 tie 的贪心输出可能翻转——如果线上有依赖逐位一致的回归对比，要预留这条。</li>
+<li><strong>每步图外的 CPU 开销</strong>：<code>get_num_tokens</code>、<code>compact_batch</code>、<code>reallocate_drafts</code>（编译 kernel 加 H2D）、<code>record_confidences</code>（异步 D2H 加事件同步）。步长越小，这笔固定开销占比越高，小批 decode 尤其要盯。</li>
+<li><strong>预算读的是滞后的置信度</strong>：头校准差、或新请求把槽位重置为 1.0 时，会把预算押错槽位；这只损失吞吐，不影响正确性。双槽设计本身也意味着“读的是上一次 publish 的分布”。</li>
+<li><strong>混合步的正确性风险</strong>：超过 4096 行的 eager 混合步里，vllm-moet 分叉的 <code>moet_prefill_pipe.py::plan</code> 用 CPU 均摊的 <code>query_start_loc_np</code> 切组与规划 replay，而设备端实际并不均摊，理论上有切错组的可能；设备侧的 replay kernel（<code>_gather_replay_batch_kernel</code> 等）用的是 device qsl，没有问题。这一点尚未被针对性证明。</li>
+<li><strong>显存</strong>：k=7 要更多捕获尺寸，图显存随之上涨，落地前要预留余量。</li>
 </ul>
 <h2 id="9-值得记住的几件事">9. 值得记住的几件事</h2>
 <ol>
-<li><strong>固定 vs 数据驱动的布局</strong>：native 需要把宽度编进模板、CPU 预排；varlen 用一个模板 + <code>indices</code> + GPU 元数据支持任意宽度——自适应验证必须后者的本质是「每请求行数在设备端定」。</li>
-<li><strong>persistent + GPU 元数据</strong>是 varlen 与 CUDA graph 能共存的原因：grid 固定、<code>schedule_meta</code> 只变内容；两处 <code>cudaGridDependencySynchronize()</code> 让元数据与主内核在 GPU 上衔接，CPU 零读取。</li>
-<li><strong>因果 = 前缀长度 + topk 行界</strong>：单请求 KV 是连续序列、query 在末尾，所以一行一个 <code>context_len</code> 就够；内核只按它切页段，真正的因果截断在 top-k 的 <code>row_ends</code>（以及主注意力只对 topk 位置做）。</li>
-<li><strong>能力门是两层的</strong>：<code>supports_device_cpu_query_lens_mismatch</code>（「后端能否容忍 CPU/device 长度不一致」）和 <code>AttentionCGSupport.ALWAYS</code>（「builder 能否在图里为任意每请求长度建元数据」）；我们模型只有前者在 sm120 上挡住了，后者本来就满足。</li>
-<li><strong>对上游结论的态度</strong>：上游写过同样的 patch 并测成 net loss；我们在自己形态上复测是「patch 中性、adaptive 在 k=7 下把固定 k=7 的大坑填平但只回到 k=3 基线」——结论没变（还没到门），但数字说明了它的收益来源与代价位置（启动、显存、小步 CPU 开销）。</li>
+<li><strong>固定与数据驱动的布局</strong>：native 需要把宽度编进模板、由 CPU 预排；varlen 用一个模板加 <code>indices</code> 与 GPU 元数据支持任意宽度。自适应验证必须用后者的本质，是“每请求行数在设备端定”。</li>
+<li><strong>persistent 加 GPU 元数据</strong>是 varlen 与 CUDA graph 能共存的原因：grid 固定，<code>schedule_meta</code> 只变内容；两处 <code>cudaGridDependencySynchronize()</code> 让元数据内核与主内核在 GPU 上衔接，CPU 零读取。</li>
+<li><strong>因果等于前缀长度加 top-k 行界</strong>：单请求的 KV 是连续序列、query 在末尾，所以一行一个 <code>context_len</code> 就够；内核只按它切页段，真正的因果截断发生在 top-k 的 <code>row_ends</code>（以及主注意力只对 top-k 位置做）。</li>
+<li><strong>能力门是两层的</strong>：<code>supports_device_cpu_query_lens_mismatch</code> 回答“后端能否容忍 CPU 与设备长度不一致”，<code>AttentionCGSupport.ALWAYS</code> 回答“builder 能否在图里为任意每请求长度建元数据”。这套模型只有前者在 sm_120 上挡住，后者本来就满足。</li>
+<li><strong>能力门只是必要条件</strong>：上游走过同一条路并判为 net loss，说明打开谓词并不自动带来收益——收益取决于形态。固定 k 调大时，图、步时、启动与图显存都在涨；adaptive 是在这些代价与“少验几行”之间做权衡，而权衡本身还有一笔每步的 CPU 开销要付。</li>
 </ol>
-<p><em>附记：同日另一条线的 dof 天花板探针也跑完——去掉 trellis 解码只省约 11 %（3.31 → 2.93 ms），低于计划的 15 % 门，另案处理。</em></p>
 
     </div>
 

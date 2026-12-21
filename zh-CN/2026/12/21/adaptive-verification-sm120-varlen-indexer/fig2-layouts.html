@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 2：固定 k=3 的 16 行与 varlen 的 10 行</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --c0:#0e6b63; --c0w:rgba(14,107,99,.10); --c0s:rgba(14,107,99,.42);
+    --c1:#b0601a; --c1w:rgba(176,96,26,.11); --c1s:rgba(176,96,26,.44);
+    --c2:#5b4b8a; --c2w:rgba(91,75,138,.11); --c2s:rgba(91,75,138,.44);
+    --c3:#2f6f9f; --c3w:rgba(47,111,159,.11); --c3s:rgba(47,111,159,.44);
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .cap-top{font-size:11.5px;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin-bottom:10px;line-height:1.65}
+  .cap-top code{font-family:var(--mono);font-size:10.5px;background:var(--cell);padding:1px 5px;border-radius:4px;color:var(--accent)}
+  .cols{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:9px}
+  .panel{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:10px 11px;transition:opacity .35s,box-shadow .35s,border-color .35s;min-width:0}
+  .panel h3{font-size:12px;font-weight:600;margin:0 0 2px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .badge{font-family:var(--mono);font-size:10px;font-weight:500;padding:2px 6px;border-radius:5px;background:var(--accent-wash);color:var(--accent)}
+  .badge.amber{background:rgba(176,96,26,.10);color:#b0601a}
+  .sub{font-size:11px;color:var(--ink-3);margin-bottom:8px;line-height:1.55}
+  .fx{opacity:.42;transition:opacity .35s}
+  .fx.on{opacity:1}
+
+  .ugrid{display:flex;flex-direction:column;gap:5px}
+  .ugrp{display:flex;align-items:center;gap:4px;flex-wrap:nowrap}
+  .utag{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);width:52px;flex:0 0 52px;line-height:1.25}
+  .chip{flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:5px;padding:2px 2px;text-align:center;font-family:var(--mono);font-size:9.5px;line-height:1.35;background:#fbf9f4}
+  .chip .r{display:block;color:var(--ink-3);font-size:8.5px}
+  .chip .v{display:block;font-weight:600}
+  .c0{background:var(--c0w);border-color:var(--c0s);color:var(--c0)}
+  .c1{background:var(--c1w);border-color:var(--c1s);color:var(--c1)}
+  .c2{background:var(--c2w);border-color:var(--c2s);color:var(--c2)}
+  .c3{background:var(--c3w);border-color:var(--c3s);color:var(--c3)}
+  .c0 .r,.c1 .r,.c2 .r,.c3 .r{color:inherit;opacity:.72}
+  .shapebar{display:flex;flex-wrap:wrap;gap:5px;margin-top:9px}
+  .kv{font-family:var(--mono);font-size:10px;color:var(--ink-2);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 7px;white-space:nowrap}
+  .kv.dim{color:var(--ink-3);border-style:dashed}
+
+  .vrows{display:flex;flex-wrap:wrap;gap:4px}
+  .vrows .chip{flex:0 0 auto;width:46px}
+  .qshape{display:flex;align-items:center;gap:7px;margin-top:9px;flex-wrap:wrap}
+  .qshape .from,.qshape .to{font-family:var(--mono);font-size:10.5px;padding:3px 7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap}
+  .qshape .to{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent);font-weight:600}
+  .qshape .ar{color:var(--ink-3);font-size:11px}
+  .meta{margin-top:10px;display:flex;flex-direction:column;gap:4px}
+  .mrow{display:flex;align-items:stretch;gap:4px}
+  .mname{flex:0 0 86px;font-family:var(--mono);font-size:9.5px;color:var(--ink-3);display:flex;align-items:center;line-height:1.2}
+  .mcells{flex:1;display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
+  .mc{font-family:var(--mono);font-size:9.5px;text-align:center;border-radius:4px;padding:2px 0;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);line-height:1.35;min-width:0;overflow:hidden}
+  .mc.idx{font-weight:600}
+  .mc.bt{font-size:8.8px;padding:3px 0}
+  .panel.hot{border-color:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-wash)}
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  .legend{font-size:10px;color:var(--ink-3);margin-top:7px;display:flex;gap:10px;flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:4px}
+  .legend i{width:8px;height:8px;border-radius:2px;display:inline-block}
+  @media (max-width:640px){
+    .cols{grid-template-columns:1fr}
+    .tap{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){ .panel,.fx{transition:none} }
+</style>
+</head>
+<body>
+<div class="widget" id="fig" data-step="0">
+  <div class="cap-top">示例：B = 4 个请求，k = 3，总预算 6 个草稿位；设备端分给各请求的草稿数是 <code>[3, 1, 2, 0]</code>，行数 <code>[4, 2, 3, 1]</code>，合计 T = 10（固定 k=3 是 16 行）；请求的 KV 长度 L 分别为 100 / 57 / 80 / 12。</div>
+
+  <div class="cols">
+    <section class="panel fx" id="leftPanel">
+      <h3>固定 k=3（uniform）<span class="badge">每请求 4 行，共 16 行</span></h3>
+      <div class="sub">next_n = 4 是配置常量，CPU 提前知道；行按 [B, next_n] 排，每行标出它的 context_len。</div>
+      <div class="ugrid" id="ugrid"></div>
+      <div class="shapebar">
+        <span class="kv">Q [4, 4, 32, 128]</span>
+        <span class="kv">context_lens [4, 4]</span>
+        <span class="kv">block_table [4, max_blocks]</span>
+        <span class="kv dim">indices：无</span>
+      </div>
+    </section>
+
+    <section class="panel fx" id="rightPanel">
+      <h3>varlen（设备端分配后）<span class="badge amber">每请求 1–4 行，共 10 行</span></h3>
+      <div class="sub">行按 query_start_loc 摊平成一维，同色是同一请求；行上标 context_len（该行能看的因果前缀长度）。</div>
+
+      <div class="fx" id="vrowsWrap">
+        <div class="vrows" id="vrows"></div>
+      </div>
+
+      <div class="qshape fx" id="qshape">
+        <span class="from">Q [4, 4, 32, 128]</span><span class="ar">→</span><span class="to">Q [10, 1, 32, 128]</span>
+      </div>
+
+      <div class="meta fx" id="meta">
+        <div class="mrow"><span class="mname">indices</span><div class="mcells" id="mIdx"></div></div>
+        <div class="mrow"><span class="mname">context_lens</span><div class="mcells" id="mCtx"></div></div>
+        <div class="mrow"><span class="mname">block_table</span><div class="mcells" id="mBt"></div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--c0)"></i>请求 0</span><span><i style="background:var(--c1)"></i>请求 1</span><span><i style="background:var(--c2)"></i>请求 2</span><span><i style="background:var(--c3)"></i>请求 3</span></div>
+    </section>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+
+  // 固定布局：每请求 4 行
+  var L=[100,57,80,12];
+  var ugrid=document.getElementById('ugrid');
+  for (var r=0;r<4;r++){
+    var g=document.createElement('div'); g.className='ugrp';
+    var tag=document.createElement('span'); tag.className='utag'; tag.innerHTML='请求 '+r+'<br>L='+L[r]; g.appendChild(tag);
+    for (var j=0;j<4;j++){
+      var c=document.createElement('span'); c.className='chip c'+r;
+      c.innerHTML='<span class="r">行'+(r*4+j)+'</span><span class="v">'+(L[r]-4+j+1)+'</span>';
+      g.appendChild(c);
+    }
+    ugrid.appendChild(g);
+  }
+
+  // varlen：行数 [4,2,3,1] → context 序列
+  var rows=[
+    {q:0,ctx:97},{q:0,ctx:98},{q:0,ctx:99},{q:0,ctx:100},
+    {q:1,ctx:56},{q:1,ctx:57},
+    {q:2,ctx:78},{q:2,ctx:79},{q:2,ctx:80},
+    {q:3,ctx:12}
+  ];
+  var vrows=document.getElementById('vrows');
+  rows.forEach(function(o,i){
+    var c=document.createElement('span'); c.className='chip c'+o.q;
+    c.innerHTML='<span class="r">行'+i+'</span><span class="v">'+o.ctx+'</span>';
+    vrows.appendChild(c);
+  });
+  function fill(id,arr,cls,colorByReq){
+    var box=document.getElementById(id);
+    arr.forEach(function(v,i){
+      var d=document.createElement('span'); d.className='mc '+cls;
+      if (colorByReq) d.classList.add('c'+rows[i].q);
+      d.textContent=v; box.appendChild(d);
+    });
+  }
+  fill('mIdx',['0','0','0','0','1','1','2','2','2','3'],'idx',false);
+  ['0','1','2','3'].forEach(function(q){
+    // 给 indices 单元格上色
+  });
+  var idxCells=[].slice.call(document.getElementById('mIdx').children);
+  idxCells.forEach(function(el,i){ el.classList.add('c'+rows[i].q); el.style.fontWeight='700'; });
+  fill('mCtx',rows.map(function(o){return o.ctx;}),'',true);
+  fill('mBt',['bt0','bt0','bt0','bt0','bt1','bt1','bt2','bt2','bt2','bt3'],'bt',true);
+
+  var caps=[
+    '<b>固定布局</b>　每请求 4 行、共 16 行：行数写死在配置里，CPU 能把张量排得整整齐齐，不需要 indices。',
+    '<b>设备端分配</b>　总预算 6 个草稿位按存活概率分给各请求，草稿数 [3,1,2,0] → 行数 [4,2,3,1]，合计 10 行。这一步只有 GPU 知道。',
+    '<b>摊平</b>　行数不定，布局改成“每行一个 token”：Q 从 [4,4,32,128] 变为 [10,1,32,128]，每行自带自己的 context_len。',
+    '<b>三张逐行表</b>　indices（行→请求）、context_lens（因果前缀长度）、block_table（请求的块表行复制给它名下每一行）。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+
+  var leftPanel=document.getElementById('leftPanel'), rightPanel=document.getElementById('rightPanel');
+  var vrowsWrap=document.getElementById('vrowsWrap'), qshape=document.getElementById('qshape'), meta=document.getElementById('meta');
+
+  var state=0, timer=null;
+  function show(k){
+    state=(k+caps.length)%caps.length;
+    root.setAttribute('data-step', state);
+    capEl.innerHTML=caps[state];
+    pips.forEach(function(p,j){ p.className='pip'+(j===state?' on':''); });
+
+    var onLeft = state===0;
+    leftPanel.classList.toggle('on', onLeft);
+    leftPanel.classList.toggle('hot', onLeft);
+    rightPanel.classList.toggle('on', !onLeft);
+    rightPanel.classList.toggle('hot', state!==0);
+    vrowsWrap.classList.toggle('on', state>=1);
+    qshape.classList.toggle('on', state>=2);
+    meta.classList.toggle('on', state>=3);
+  }
+  function start(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(3); return; }
+    timer=setInterval(function(){ show(state+1); }, 3400);
+  }
+  root.addEventListener('click', function(){ if(timer) clearInterval(timer); show(state+1); start(); });
+  show(0); start();
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

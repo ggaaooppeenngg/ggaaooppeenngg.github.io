@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 5：同一张图重放，每步只改 device buffer 的内容</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --c0:#0e6b63; --c0w:rgba(14,107,99,.10); --c0s:rgba(14,107,99,.42);
+    --c1:#b0601a; --c1w:rgba(176,96,26,.11); --c1s:rgba(176,96,26,.44);
+    --c2:#5b4b8a; --c2w:rgba(91,75,138,.11); --c2s:rgba(91,75,138,.44);
+    --c3:#2f6f9f; --c3w:rgba(47,111,159,.11); --c3s:rgba(47,111,159,.44);
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --amber-soft:rgba(176,96,26,.32);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:9px}
+  .panel{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:10px 11px;min-width:0;transition:opacity .35s,box-shadow .35s,border-color .35s}
+  .panel h3{font-size:12px;font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .badge{font-family:var(--mono);font-size:10px;font-weight:500;padding:2px 6px;border-radius:5px;background:var(--accent-wash);color:var(--accent)}
+  .badge.amber{background:var(--amber-wash);color:var(--amber)}
+  .blk{opacity:1;transition:opacity .35s}
+
+  .stack{display:flex;flex-direction:column;gap:4px}
+  .node{border:1px solid var(--line);border-radius:7px;background:var(--bg);padding:5px 8px;font-size:10.8px;color:var(--ink-2);display:flex;justify-content:space-between;gap:6px;align-items:center;line-height:1.4}
+  .node b{color:var(--ink);font-weight:600;font-size:10.8px}
+  .node span{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);white-space:nowrap}
+  .node.run{border-color:var(--accent-soft);background:var(--accent-wash)}
+  .panel.hot{border-color:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-wash)}
+  .na{text-align:center;color:var(--ink-3);font-family:var(--mono);font-size:9.5px;line-height:1}
+  .gnote{font-size:10.5px;color:var(--ink-3);line-height:1.6;margin-top:8px;border-top:1px dashed var(--line);padding-top:7px}
+  .gnote b{color:var(--ink-2);font-weight:600}
+
+  .stephead{font-size:11px;color:var(--ink-2);margin-bottom:7px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+  .stephead b{font-family:var(--mono);color:var(--accent);font-weight:600}
+  .rep{display:inline-flex;gap:3px}
+  .rep i{width:7px;height:7px;border-radius:50%;background:var(--line);display:inline-block}
+  .rep i.on{background:var(--amber)}
+  .rowchips{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;margin-bottom:8px}
+  .rc{font-family:var(--mono);font-size:9px;text-align:center;border-radius:4px;border:1px solid var(--line);padding:2px 0;color:var(--ink-2);line-height:1.35;background:#fbf9f4}
+  .rc.c0{background:var(--c0w);border-color:var(--c0s);color:var(--c0)}
+  .rc.c1{background:var(--c1w);border-color:var(--c1s);color:var(--c1)}
+  .rc.c2{background:var(--c2w);border-color:var(--c2s);color:var(--c2)}
+  .rc.c3{background:var(--c3w);border-color:var(--c3s);color:var(--c3)}
+  .rc .l{display:block;font-size:8px;opacity:.7}
+  .strip{margin-bottom:6px}
+  .sname{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);margin-bottom:2px}
+  .scells{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:3px}
+  .sc{font-family:var(--mono);font-size:9.5px;text-align:center;border-radius:4px;border:1px solid var(--line);background:var(--bg);padding:2px 0;color:var(--ink-2);line-height:1.35}
+  .sc.q{background:var(--amber-wash);border-color:var(--amber-soft);color:var(--amber);font-weight:600}
+  .sc.q:last-child{background:var(--cell);border-color:var(--line);color:var(--ink)}
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  @media (max-width:640px){ .cols{grid-template-columns:1fr} .tap{display:none} }
+  @media (prefers-reduced-motion:reduce){ .panel{transition:none} }
+</style>
+</head>
+<body>
+<div class="widget" id="fig" data-step="0">
+  <div class="cols">
+    <section class="panel blk" id="leftPanel">
+      <h3>捕获的图<span class="badge">T = 10 · 捕获一次，重放多次</span></h3>
+      <div class="stack" id="stack">
+        <div class="node"><b>元数据内核</b><span>_indexer_decode_metadata_kernel</span></div>
+        <div class="na">↓</div>
+        <div class="node"><b>paged MQA logits</b><span>persistent · grid = #SM</span></div>
+        <div class="na">↓</div>
+        <div class="node"><b>top-k</b><span>逐行 · row_ends 截断</span></div>
+        <div class="na">↓</div>
+        <div class="node"><b>主稀疏 MLA</b><span>逐 token 行 · req_id_per_token</span></div>
+        <div class="na">↓</div>
+        <div class="node"><b>MoE / MLP</b><span>只看 T 行</span></div>
+      </div>
+      <div class="gnote"><b>不变</b>：shape、buffer 地址、launch 形状（grid 固定为 SM 数）。<b>捕获尺寸</b>：CPU 按 T 从捕获列表 1..CG_MAX 里选覆盖 T 的那个。</div>
+    </section>
+
+    <section class="panel blk" id="rightPanel">
+      <h3>每步原地改写的内容<span class="badge amber">device buffer · 地址不变</span></h3>
+      <div class="stephead">重放第 <b id="sn">1</b> 步<span class="rep" id="rep"><i class="on"></i><i></i><i></i></span>每请求行数 <b id="srows">[4,2,3,1]</b></div>
+      <div class="rowchips" id="rowchips"></div>
+      <div class="strip">
+        <div class="sname">query_start_loc [B+1]</div>
+        <div class="scells" id="sqsl"></div>
+      </div>
+      <div class="strip">
+        <div class="sname">indices [T]（行 → 请求）</div>
+        <div class="scells" id="sidx"></div>
+      </div>
+      <div class="gnote"><b>变</b>：query_start_loc、cu_num_logits、indices、逐行 context_lens、展开后的 block_table——每步由设备端元数据内核原地改写。<b>每请求几行只有设备知道</b>，CPU 只知道总行数 T = 10。</div>
+    </section>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+  var states=[
+    {rows:[4,2,3,1], qsl:[0,4,6,9,10], idx:[0,0,0,0,1,1,2,2,2,3], color:[0,0,0,0,1,1,2,2,2,3]},
+    {rows:[3,3,2,2], qsl:[0,3,6,8,10], idx:[0,0,0,1,1,1,2,2,3,3], color:[0,0,0,1,1,1,2,2,3,3]},
+    {rows:[4,3,2,1], qsl:[0,4,7,9,10], idx:[0,0,0,0,1,1,1,2,2,3], color:[0,0,0,0,1,1,1,2,2,3]}
+  ];
+  var cur=0;
+  var rowchips=document.getElementById('rowchips'), sqsl=document.getElementById('sqsl'), sidx=document.getElementById('sidx');
+  var sn=document.getElementById('sn'), srows=document.getElementById('srows');
+  var rep=document.getElementById('rep').children;
+  // 建立 10 个行 chip 与 10 列 index cell，qsl 有 5 个值，占前 5 列
+  var rc=[], ic=[];
+  for (var i=0;i<10;i++){
+    var a=document.createElement('span'); a.className='rc'; a.innerHTML='<span class="l">行'+i+'</span>'+i; rowchips.appendChild(a); rc.push(a);
+    var b=document.createElement('span'); b.className='sc'; sidx.appendChild(b); ic.push(b);
+  }
+  function render(){
+    var st=states[cur];
+    st.color.forEach(function(c,i){ rc[i].className='rc c'+c; rc[i].innerHTML='<span class="l">行'+i+'</span>'+i; });
+    sn.textContent=cur+1;
+    srows.textContent='['+st.rows.join(',')+']';
+    for (var k=0;k<rep.length;k++){ rep[k].className=(k===cur?'on':''); }
+    var qsl=[]; sqsl.innerHTML='';
+    for (var j=0;j<10;j++){
+      var cell=document.createElement('span'); cell.className='sc'; cell.textContent='';
+      if (j<st.qsl.length){ cell.className='sc q'; cell.textContent=st.qsl[j]; }
+      sqsl.appendChild(cell);
+    }
+    for (var k2=0;k2<10;k2++){ ic[k2].textContent=st.idx[k2]; ic[k2].style.fontWeight='600'; }
+  }
+  var stTimer=null;
+  function startStates(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { render(); return; }
+    stTimer=setInterval(function(){ cur=(cur+1)%states.length; render(); }, 2400);
+  }
+
+  var caps=[
+    '<b>按总 token 数捕获</b>　图按 T 捕获（捕获列表 1 到 CG_MAX）；重放时选覆盖 T 的那个捕获尺寸。T = Σ non_draft + draft_budget 由 CPU 先算好。',
+    '<b>每请求几行不进图</b>　右侧三步的每请求行数各不相同，但总行数都是 10——改写的只是 query_start_loc、indices 等 buffer 的内容。',
+    '<b>launch 形状不依赖每请求长度</b>　persistent 的 grid = #SM；top-k 逐行；主稀疏 MLA 逐 token 行（req_id_per_token 由设备端 kernel 从 device qsl 算出）；MoE 与 MLP 只看 T 行。',
+    '<b>边界</b>　T 不得超过最大捕获尺寸（k=7 要 CG_MAX = 512）；捕获尺寸越多，图显存越多；超出后退回 piecewise 或 eager；图内不能有 CPU 同步与动态分配。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+  var s=0, timer=null;
+  var leftPanel=document.getElementById('leftPanel'), rightPanel=document.getElementById('rightPanel');
+  var nodes=[].slice.call(document.querySelectorAll('#stack .node'));
+  function show(k){
+    s=(k+caps.length)%caps.length;
+    root.setAttribute('data-step', s);
+    capEl.innerHTML=caps[s];
+    pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
+    leftPanel.classList.toggle('hot', s===2);
+    rightPanel.classList.toggle('hot', s===1||s===0);
+    nodes.forEach(function(n,i){ n.classList.toggle('run', s===2); });
+  }
+  function start(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(3); return; }
+    timer=setInterval(function(){ show(s+1); }, 3600);
+  }
+  root.addEventListener('click', function(){ if(timer) clearInterval(timer); show(s+1); start(); });
+  render(); startStates(); show(0); start();
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 1：一次 decode 步里 indexer 的四个阶段</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10); --amber-soft:rgba(176,96,26,.32);
+    --violet:#5b4b8a; --violet-wash:rgba(91,75,138,.10); --violet-soft:rgba(91,75,138,.32);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .top{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:9px 11px;margin-bottom:10px;transition:opacity .3s}
+  .tlabel{font-size:11.5px;color:var(--ink-3);margin-bottom:6px}
+  .tlabel b{color:var(--ink-2);font-weight:600}
+  .reqs{display:flex;flex-wrap:wrap;gap:10px}
+  .req{display:flex;align-items:center;gap:3px;padding:3px 6px;border:1px dashed var(--line);border-radius:8px}
+  .req .rq{font-family:var(--mono);font-size:10.5px;color:var(--ink-3);margin-right:2px}
+  .chip{font-family:var(--mono);font-size:10.5px;padding:2px 5px;border-radius:5px;border:1px solid transparent;line-height:1.3}
+  .chip.bonus{background:var(--amber-wash);border-color:var(--amber-soft);color:var(--amber);font-weight:600}
+  .chip.draft{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .legend{font-size:10.5px;color:var(--ink-3);margin-top:6px}
+  .legend i{font-style:normal;font-family:var(--mono);padding:0 3px;border-radius:3px}
+  .legend .lb{background:var(--amber-wash);color:var(--amber)}
+  .legend .ld{background:var(--accent-wash);color:var(--accent)}
+
+  .stages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .stage{border:1px solid var(--line);border-radius:11px;background:var(--paper);padding:9px 10px;display:flex;flex-direction:column;gap:5px;min-width:0;opacity:.5;filter:saturate(.3);transition:opacity .35s,filter .35s,border-color .35s,box-shadow .35s}
+  .stage.done{opacity:.82;filter:none}
+  .stage.hot{opacity:1;filter:none;border-color:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-wash)}
+  .sh{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--ink);line-height:1.35}
+  .sh i{font-style:normal;flex:0 0 auto;width:17px;height:17px;border-radius:50%;background:var(--accent);color:#fff;font-family:var(--mono);font-size:10.5px;display:inline-flex;align-items:center;justify-content:center}
+  .stage.hot .sh i{background:var(--accent)}
+  .shape{font-family:var(--mono);font-size:10.5px;color:var(--accent);white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+  .op{font-size:11px;color:var(--ink-2);line-height:1.55;flex:1}
+
+  .kvpool{display:flex;gap:3px;margin-top:2px}
+  .pg{flex:1 1 0;height:14px;border-radius:3px;background:var(--cell);border:1px solid var(--line)}
+  .stage.hot .pg{animation:pg 1.4s ease-in-out infinite;animation-delay:calc(var(--d)*.09s)}
+  @keyframes pg{0%,100%{background:var(--cell);border-color:var(--line)}45%{background:var(--accent);border-color:var(--accent)}}
+  .kvnote{font-size:10px;color:var(--ink-3);line-height:1.45}
+
+  .heads{display:flex;align-items:flex-end;gap:2px;height:34px}
+  .hbar{flex:1 1 0;background:var(--accent-soft);border-radius:2px 2px 0 0;height:calc(var(--h)*1%);min-height:3px}
+  .stage.hot .hbar{animation:hb .8s ease-in-out infinite alternate;animation-delay:calc(var(--d)*.04s)}
+  @keyframes hb{from{background:var(--accent-soft)}to{background:var(--accent)}}
+  .hx{display:flex;align-items:center;gap:6px;margin-top:5px}
+  .hx .ar{color:var(--ink-3);font-family:var(--mono);font-size:11px}
+  .score{font-family:var(--mono);font-size:10.5px;padding:2px 6px;border-radius:6px;background:var(--amber-wash);border:1px solid var(--amber-soft);color:var(--amber);white-space:nowrap}
+
+  .dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
+  .dot{width:9px;height:9px;border-radius:2px;background:var(--cell)}
+  .dot.sel{background:var(--accent-soft)}
+  .stage.hot .dot.sel{animation:dt 1.6s ease-in-out infinite;animation-delay:calc(var(--d)*.1s)}
+  .stage.hot .dot:not(.sel){opacity:.45}
+  @keyframes dt{0%,100%{background:var(--accent-soft);transform:scale(1)}45%{background:var(--accent);transform:scale(1.25)}}
+  .dk{font-family:var(--mono);font-size:10px;color:var(--ink-3);display:flex;justify-content:space-between;gap:4px}
+
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  @media (max-width:640px){
+    .stages{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .tap{display:none}
+  }
+  @media (max-width:400px){ .stages{grid-template-columns:1fr} }
+  @media (prefers-reduced-motion:reduce){
+    .stage,.top{transition:none}
+    .stage.hot .pg,.stage.hot .hbar,.stage.hot .dot.sel{animation:none}
+  }
+</style>
+</head>
+<body>
+<div class="widget" id="fig" data-step="0">
+  <div class="top" id="top">
+    <div class="tlabel">一步之内的输入：投机解码 <b>k = 3</b> 时，每个请求带 <b>1 个 bonus token + 3 个草稿 token</b>——共 1+k = 4 行 query，图里画了 4 个请求（16 行）</div>
+    <div class="reqs" id="reqs"></div>
+    <div class="legend"><i class="lb">B</i> bonus token（必带，不依赖草稿）　<i class="ld">d1 d2 d3</i> 草稿 token（越靠后越难被接受）</div>
+  </div>
+
+  <div class="stages">
+    <div class="stage" data-s="1">
+      <div class="sh"><i>1</i>Q × K 点积</div>
+      <div class="shape">Q [T, 32, 128] · K [1, 128]</div>
+      <div class="op">每行 32 个 head 与请求的全部历史 K 做点积；KV 分页存放，块表给物理页号</div>
+      <div class="kvpool" id="pool"></div>
+      <div class="kvnote">indexer K 页池：1 head × 128 维，fp8 或 mxfp4；块内 128 token</div>
+    </div>
+    <div class="stage" data-s="2">
+      <div class="sh"><i>2</i>ReLU · w 加权求和</div>
+      <div class="shape">32 head → 1 个分数</div>
+      <div class="op">每个 head 一个权重，<span style="font-family:var(--mono);font-size:10.5px">ReLU(x)·w</span> 后对 32 个 head 求和</div>
+      <div class="heads" id="heads"></div>
+      <div class="hx"><span class="ar">32 head →</span><span class="score">该行对某历史位置的分数</span></div>
+    </div>
+    <div class="stage" data-s="3">
+      <div class="sh"><i>3</i>top-2048</div>
+      <div class="shape">max_model_len → topk_indices [T, 2048]</div>
+      <div class="op">对分数取前 2048 个位置，其余历史位置在这一步就被丢掉</div>
+      <div class="dots" id="dots3"></div>
+      <div class="dk"><span>全部历史位置</span><span>亮起 = top-2048</span></div>
+    </div>
+    <div class="stage" data-s="4">
+      <div class="sh"><i>4</i>主 MLA 注意力</div>
+      <div class="shape">只读 topk_indices 指向的 KV 位置</div>
+      <div class="op">主注意力对选出的 2048 个位置做计算，不再读其余历史</div>
+      <div class="dots" id="dots4"></div>
+      <div class="dk"><span>top-2048 位置</span><span>稀疏发生在这里</span></div>
+    </div>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+
+  // 输入行的示意
+  var reqs=document.getElementById('reqs');
+  for (var r=0;r<4;r++){
+    var g=document.createElement('div'); g.className='req';
+    var q=document.createElement('span'); q.className='rq'; q.textContent='R'+r+' L='+(100-r*20);
+    g.appendChild(q);
+    var b=document.createElement('span'); b.className='chip bonus'; b.textContent='B'; g.appendChild(b);
+    for (var d=1;d<=3;d++){ var c=document.createElement('span'); c.className='chip draft'; c.textContent='d'+d; g.appendChild(c); }
+    reqs.appendChild(g);
+  }
+  // KV 页池
+  var pool=document.getElementById('pool');
+  for (var p=0;p<12;p++){ var e=document.createElement('span'); e.className='pg'; e.style.setProperty('--d',p); pool.appendChild(e); }
+  // 32 个 head 的柱
+  var heads=document.getElementById('heads');
+  var hs=[38,52,44,61,35,49,57,42,66,47,39,54,45,58,41,50,63,37,48,56,43,60,36,51,53,46,40,59,55,34,64,44];
+  hs.forEach(function(h,i){ var e=document.createElement('span'); e.className='hbar'; e.style.setProperty('--h',h); e.style.setProperty('--d',i); heads.appendChild(e); });
+  // top-k 点阵：28 个点里 8 个入选
+  function dots(id,selIdx){
+    var box=document.getElementById(id); var k=0;
+    for (var i=0;i<28;i++){
+      var d=document.createElement('span'); d.className='dot';
+      if (selIdx.indexOf(i)>=0){ d.className+=' sel'; d.style.setProperty('--d',k++); }
+      box.appendChild(d);
+    }
+  }
+  var sel=[2,5,8,11,14,19,22,25];
+  dots('dots3',sel); dots('dots4',sel);
+
+  var caps=[
+    '<b>输入</b>　每请求 1 个 bonus token 加 k 个草稿 token 一起送进验证：1+k 行 query，各看自己的因果前缀（行越靠后，前缀越长）。',
+    '<b>① 点积</b>　每行 Q 的 32 个 head 与请求的全部历史 K 做点积。KV 分页存放，内核沿块表逐页读取。',
+    '<b>② 加权求和</b>　32 个 head 各乘一个权重，做 ReLU(x)·w 后求和，得到这一行对每个历史位置的一个标量分数。',
+    '<b>③ top-2048</b>　每行只留分数最高的 2048 个位置，写成 topk_indices [T, 2048]。',
+    '<b>④ 稀疏注意力</b>　主 MLA 注意力只对选出的 2048 个位置做计算——indexer 的价值，就是把这件事圈定下来。'
+  ];
+  var stages=[].slice.call(document.querySelectorAll('.stage'));
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips'), topEl=document.getElementById('top');
+  caps.forEach(function(_,i){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+  var i=0, timer=null;
+  function show(k){
+    i=(k+caps.length)%caps.length;
+    root.setAttribute('data-step', i);
+    capEl.innerHTML=caps[i];
+    pips.forEach(function(p,j){ p.className='pip'+(j===i?' on':''); });
+    topEl.style.opacity = (i===0)?'1':'.62';
+    stages.forEach(function(s,n){
+      var idx=n+1;
+      s.classList.toggle('hot', idx===i);
+      s.classList.toggle('done', idx<i);
+    });
+  }
+  function start(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(4); return; }
+    timer=setInterval(function(){ show(i+1); }, 3600);
+  }
+  root.addEventListener('click', function(){ if(timer){clearInterval(timer);} show(i+1); start(); });
+  show(0); start();
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 4：persistent 调度——总段数按 SM 均分，schedule_meta 只变内容</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --teal:#0e6b63; --tealw:rgba(14,107,99,.10); --teals:rgba(14,107,99,.42);
+    --amber:#b0601a; --amberw:rgba(176,96,26,.11); --ambers:rgba(176,96,26,.44);
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:pointer;-webkit-user-select:none;user-select:none}
+  .blk{opacity:.42;transition:opacity .35s}
+  .blk.on{opacity:1}
+  .topbar{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:9px;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+  .src{font-family:var(--mono);font-size:10px;padding:3px 7px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap}
+  .src small{display:block;font-family:var(--sans);font-size:9.5px;color:var(--ink-3);line-height:1.3}
+  .topbar .ar{color:var(--ink-3);font-family:var(--mono);font-size:11px}
+  .kernel{font-family:var(--mono);font-size:10px;padding:4px 8px;border-radius:6px;background:var(--amberw);border:1px solid var(--ambers);color:var(--amber);line-height:1.5}
+  .kernel small{display:block;font-family:var(--sans);font-size:9.5px;color:var(--ink-2)}
+
+  .segs{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:9px 10px;margin-bottom:9px}
+  .stitle{font-size:11px;color:var(--ink-3);margin-bottom:7px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .stitle b{color:var(--ink-2);font-weight:600}
+  .segflow{display:flex;gap:5px}
+  .grp{display:flex;gap:3px;flex-direction:column;min-width:0}
+  .grp .cells{display:flex;gap:3px}
+  .grp .gl{font-family:var(--mono);font-size:9px;color:var(--ink-3);text-align:center;white-space:nowrap}
+  .sg{flex:1 1 0;min-width:30px;text-align:center;font-family:var(--mono);font-size:9.5px;padding:4px 2px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2)}
+  .sg.p{background:var(--tealw);border-color:var(--teals);color:var(--teal)}
+  .sg.s{background:var(--amberw);border-color:var(--ambers);color:var(--amber)}
+
+  .mid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:9px;margin-bottom:9px}
+  .box{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:9px 10px;min-width:0}
+  .box h4{font-size:11px;font-weight:600;margin:0 0 7px;color:var(--ink);display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+  .box h4 span{font-family:var(--mono);font-size:9.5px;color:var(--ink-3);font-weight:400}
+  table.meta{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:9.5px}
+  table.meta th,table.meta td{border-bottom:1px solid var(--line);padding:3px 4px;text-align:left;white-space:nowrap}
+  table.meta th{color:var(--ink-3);font-weight:500;font-size:9px}
+  table.meta td{color:var(--ink-2)}
+  table.meta tr.tail td{color:var(--ink-3);font-family:var(--sans);font-size:9.5px}
+  table.meta td.hl{color:var(--accent);font-weight:700}
+
+  .lanes{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:9px 10px;margin-bottom:9px}
+  .lane{display:flex;align-items:center;gap:5px;margin-bottom:5px}
+  .lane:last-child{margin-bottom:0}
+  .lname{flex:0 0 44px;font-family:var(--mono);font-size:10px;color:var(--ink-2)}
+  .lcells{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .cell{font-family:var(--mono);font-size:9.5px;text-align:center;padding:4px 2px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap;overflow:hidden}
+  .cell.p{background:var(--tealw);border-color:var(--teals);color:var(--teal)}
+  .cell.s{background:var(--amberw);border-color:var(--ambers);color:var(--amber)}
+  .lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
+  @keyframes lm{
+    0%,100%{box-shadow:none;filter:none}
+    14%{box-shadow:0 0 0 2px var(--accent);filter:saturate(1.3)}
+    36%{box-shadow:0 0 0 2px transparent}
+  }
+
+  .sync{border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:7px 10px;font-size:10.5px;color:var(--ink-2);line-height:1.6;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .sync code{font-family:var(--mono);font-size:10px;color:var(--accent);background:var(--accent-wash);border:1px solid var(--accent-soft);padding:2px 6px;border-radius:5px}
+  .sync.on code{animation:blink 1.3s ease-in-out infinite}
+  @keyframes blink{0%,100%{background:var(--accent-wash)}50%{background:rgba(14,107,99,.32);color:#fff}}
+
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .tap{font-size:10px;color:var(--ink-3);white-space:nowrap;padding-top:5px}
+  @media (max-width:640px){
+    .mid{grid-template-columns:1fr}
+    .tap{display:none}
+    .segflow{flex-wrap:wrap}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .lanes.on .cell,.sync.on code{animation:none}
+    .blk{transition:none}
+  }
+</style>
+</head>
+<body>
+<div class="widget" id="fig" data-step="0">
+  <div class="topbar blk" id="b-src">
+    <span class="src">query_start_loc [B+1]<small>行数前缀和（device）</small></span>
+    <span class="src">context_lens [T]<small>逐行因果长度</small></span>
+    <span class="src">indices [T]<small>行 → 请求</small></span>
+    <span class="ar">→</span>
+    <span class="kernel">元数据内核：atom 表 + prefix_sum[atom] = Σ ceil(ctx / SPLIT_KV)<small>sm120_paged_mqa_logits_metadata（一个原子表项一个 atom）</small></span>
+  </div>
+
+  <div class="segs blk" id="b-segs">
+    <div class="stitle"><span><b>段</b>：每个 atom 按 ctx 切成 ceil(ctx / SPLIT_KV) 段，示意为 <b>[3, 3, 2, 2, 1, 1]</b>，共 12 段（青 = 配对 atom，琥珀 = 单行 atom）</span><span>示意用 4 个 SM；实际 grid = kNumSMs</span></div>
+    <div class="segflow" id="segflow"></div>
+  </div>
+
+  <div class="mid">
+    <div class="box blk" id="b-sched">
+      <h4>schedule_meta [num_sms+1, 2] <span>每 SM 一对 (q_atom_idx, kv_split_idx)</span></h4>
+      <table class="meta">
+        <thead><tr><th>SM</th><th>起点段</th><th>(q_atom_idx, kv_split_idx)</th></tr></thead>
+        <tbody>
+          <tr><td>SM 0</td><td>0</td><td class="hl">(0, 0)</td></tr>
+          <tr><td>SM 1</td><td>3</td><td class="hl">(1, 0)</td></tr>
+          <tr><td>SM 2</td><td>6</td><td class="hl">(2, 0)</td></tr>
+          <tr><td>SM 3</td><td>9</td><td class="hl">(3, 1)</td></tr>
+          <tr class="tail"><td>尾（哨兵）</td><td>12 = total</td><td>—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="box blk" id="b-lanes">
+      <h4>4 个 CTA（grid 固定）<span>每个 SM 走自己的 3 段</span></h4>
+      <div id="lanes"></div>
+    </div>
+  </div>
+
+  <div class="sync blk" id="b-sync">
+    <code>cudaGridDependencySynchronize()</code>
+    <span>元数据内核与主内核各在开头调一次（programmatic dependent launch）：两者在 GPU 上衔接，CPU 全程不读 context_lens。</span>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="tap">点击切换 →</div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+
+  // 段与 atom 的对应：a0:3, a1:3, a2:2, a3:2, a4:1, a5:1 = 12
+  var atoms=[
+    {name:'a0', n:3, paired:true},
+    {name:'a1', n:3, paired:true},
+    {name:'a2', n:2, paired:true},
+    {name:'a3', n:2, paired:true},
+    {name:'a4', n:1, paired:false},
+    {name:'a5', n:1, paired:false}
+  ];
+  var segs=[];
+  var flow=document.getElementById('segflow');
+  atoms.forEach(function(a){
+    var g=document.createElement('div'); g.className='grp';
+    var cells=document.createElement('div'); cells.className='cells';
+    for (var s=0;s<a.n;s++){
+      var c=document.createElement('span'); c.className='sg '+(a.paired?'p':'s');
+      c.textContent=a.name+'·'+s;
+      cells.appendChild(c);
+      segs.push({atom:a.name, split:s, paired:a.paired});
+    }
+    g.appendChild(cells);
+    var l=document.createElement('div'); l.className='gl'; l.textContent=a.name+(a.paired?' 配对':' 单行')+' · '+a.n+' 段';
+    g.appendChild(l);
+    flow.appendChild(g);
+  });
+
+  // 各 SM 的 3 段（0..2 / 3..5 / 6..8 / 9..11）
+  var lanes=document.getElementById('lanes');
+  for (var sm=0;sm<4;sm++){
+    var row=document.createElement('div'); row.className='lane';
+    var nm=document.createElement('span'); nm.className='lname'; nm.textContent='SM '+sm; row.appendChild(nm);
+    var cs=document.createElement('div'); cs.className='lcells';
+    for (var k=0;k<3;k++){
+      var s=segs[sm*3+k];
+      var c=document.createElement('span'); c.className='cell '+(s.paired?'p':'s');
+      c.style.setProperty('--k',k);
+      c.textContent=s.atom+'·'+s.split;
+      cs.appendChild(c);
+    }
+    row.appendChild(cs); lanes.appendChild(row);
+  }
+
+  var blks={src:'b-src',segs:'b-segs',sched:'b-sched',lanes:'b-lanes',sync:'b-sync'};
+  var caps=[
+    '<b>元数据内核</b>　从 query_start_loc、context_lens、indices 生成 atom 表，并给每个 atom 算出段数 ceil(ctx / SPLIT_KV)。',
+    '<b>前缀和</b>　把各 atom 的段数累加得 total = 12，按 SM 数均分（这里示意 4 个 SM）：q = 3，余数 r = 0，每个 SM 恰好 3 段。',
+    '<b>schedule_meta</b>　每个 SM 的起点只需一对 (q_atom_idx, kv_split_idx)：由起点段二分找到所属 atom。它只改内容，不改形状。',
+    '<b>GPU 上衔接</b>　两处 cudaGridDependencySynchronize() 把元数据内核与主内核串在同一条依赖链上，CPU 不需要读 context lens。',
+    '<b>主内核</b>　grid = SM 数固定：每个 CTA 沿 schedule_meta 循环领取 (atom, split)，一段算完就 refresh_num_kv_and_advance 前进（跨 atom 时按 is_paired 前进 2 行或 1 行）。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+  var order=['src','segs','sched','sync','lanes'];
+  var s=0, timer=null;
+  function show(k){
+    s=(k+caps.length)%caps.length;
+    root.setAttribute('data-step', s);
+    capEl.innerHTML=caps[s];
+    pips.forEach(function(p,j){ p.className='pip'+(j===s?' on':''); });
+    Object.keys(blks).forEach(function(key){
+      document.getElementById(blks[key]).classList.toggle('on', order[s]===key);
+    });
+  }
+  function start(){
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) { show(4); return; }
+    timer=setInterval(function(){ show(s+1); }, 3600);
+  }
+  root.addEventListener('click', function(){ if(timer) clearInterval(timer); show(s+1); start(); });
+  show(0); start();
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
