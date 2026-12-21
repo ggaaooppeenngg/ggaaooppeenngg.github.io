@@ -104,10 +104,10 @@
   <div class="stages">
     <div class="stage" data-s="1">
       <div class="sh"><i>1</i>Q × K 点积</div>
-      <div class="shape">Q [T, 32, 128] · K [1, 128]</div>
-      <div class="op">每行 32 个 head 与请求的全部历史 K 做点积；KV 分页存放，块表给物理页号</div>
+      <div class="shape">Q [T, 32, 128] × K [L_req, 1, 128]</div>
+      <div class="op">每行 32 个 head 与请求的全部历史 K 做点积；L_req 逐请求不同，KV 分页存放，块表给物理页号</div>
       <div class="kvpool" id="pool"></div>
-      <div class="kvnote">indexer K 页池：1 head × 128 维，fp8 或 mxfp4；块内 128 token</div>
+      <div class="kvnote">indexer K 页池：每 token 1 head × 128 维（fp8 或 mxfp4），一块 128 token</div>
     </div>
     <div class="stage" data-s="2">
       <div class="sh"><i>2</i>ReLU · w 加权求和</div>
@@ -178,7 +178,7 @@
 
   var caps=[
     '<b>输入</b>　每请求 1 个 bonus token 加 k 个草稿 token 一起送进验证：1+k 行 query，各看自己的因果前缀（行越靠后，前缀越长）。',
-    '<b>① 点积</b>　每行 Q 的 32 个 head 与请求的全部历史 K 做点积。KV 分页存放，内核沿块表逐页读取。',
+    '<b>① 点积</b>　每行 Q 的 32 个 head 与请求的全部历史 K（[L_req, 1, 128]，L_req 逐请求不同）做点积；KV 分页存放，内核沿块表逐页读取。',
     '<b>② 加权求和</b>　32 个 head 各乘一个权重，做 ReLU(x)·w 后求和，得到这一行对每个历史位置的一个标量分数。',
     '<b>③ top-2048</b>　每行只留分数最高的 2048 个位置，写成 topk_indices [T, 2048]。',
     '<b>④ 稀疏注意力</b>　主 MLA 注意力只对选出的 2048 个位置做计算——indexer 的价值，就是把这件事圈定下来。'
