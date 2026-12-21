@@ -131,9 +131,7 @@
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
     <div class="controls" role="group" aria-label="动画控制">
-      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
-      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
-      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+      <button type="button" class="cbtn main" data-act="next" aria-label="下一步">下一步 ›</button>
     </div>
   </div>
 </div>
@@ -215,27 +213,13 @@
     qshape.classList.toggle('on', state>=2);
     meta.classList.toggle('on', state>=3);
   }
-  var paused=false, btnToggle=root.querySelector('.cbtn.main');
-  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function reschedule(){
-    if(timer){ clearInterval(timer); timer=null; }
-    if(!paused){ timer=setInterval(function(){ show(state+1); }, 3400); }
+  var btnNext=root.querySelector('[data-act="next"]');
+  function advance(){
+    show(state+1);
+    btnNext.textContent = (state===caps.length-1) ? '回到开头 ↺' : '下一步 ›';
   }
-  function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
-  function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
-  function setPaused(p){
-    paused=p;
-    root.classList.toggle('paused', paused);
-    btnToggle.textContent = paused ? '继续' : '暂停';
-    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
-    if (paused) { freezeAll(); } else { thawAll(); }
-    reschedule();
-  }
-  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
-  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ show(state-1); if(!paused) reschedule(); });
-  root.querySelector('[data-act="next"]').addEventListener('click', function(){ show(state+1); if(!paused) reschedule(); });
+  btnNext.addEventListener('click', advance);
   show(0);
-  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;

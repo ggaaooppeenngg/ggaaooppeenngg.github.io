@@ -57,7 +57,7 @@
   .cell{font-family:var(--mono);font-size:9.5px;text-align:center;padding:4px 2px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap;overflow:hidden}
   .cell.p{background:var(--tealw);border-color:var(--teals);color:var(--teal)}
   .cell.s{background:var(--amberw);border-color:var(--ambers);color:var(--amber)}
-  #fig[data-step="4"] #b-lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
+  #fig[data-step="4"] #b-lanes.on .cell{animation:lm 2.4s linear 1;animation-delay:calc(var(--k)*.62s)}
   @keyframes lm{
     0%,100%{box-shadow:none;filter:none}
     14%{box-shadow:0 0 0 2px var(--accent);filter:saturate(1.3)}
@@ -66,7 +66,7 @@
 
   .sync{border:1px solid var(--line);border-radius:9px;background:var(--paper);padding:7px 10px;font-size:10.5px;color:var(--ink-2);line-height:1.6;display:flex;gap:9px;align-items:center;flex-wrap:wrap}
   .sync code{font-family:var(--mono);font-size:10px;color:var(--accent);background:var(--accent-wash);border:1px solid var(--accent-soft);padding:2px 6px;border-radius:5px}
-  .sync.on code{animation:blink 1.3s ease-in-out infinite}
+  .sync.on code{animation:blink 1.3s ease-in-out 3}
   @keyframes blink{0%,100%{background:var(--accent-wash)}50%{background:rgba(14,107,99,.32);color:#fff}}
 
   .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line)}
@@ -144,9 +144,7 @@
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
     <div class="controls" role="group" aria-label="动画控制">
-      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
-      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
-      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+      <button type="button" class="cbtn main" data-act="next" aria-label="下一步">下一步 ›</button>
     </div>
   </div>
 </div>
@@ -220,27 +218,13 @@
       document.getElementById(blks[key]).classList.toggle('on', stepOn[s].indexOf(key)>=0);
     });
   }
-  var paused=false, btnToggle=root.querySelector('.cbtn.main');
-  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function reschedule(){
-    if(timer){ clearInterval(timer); timer=null; }
-    if(!paused){ timer=setInterval(function(){ show(s+1); }, 3600); }
+  var btnNext=root.querySelector('[data-act="next"]');
+  function advance(){
+    show(s+1);
+    btnNext.textContent = (s===caps.length-1) ? '回到开头 ↺' : '下一步 ›';
   }
-  function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
-  function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
-  function setPaused(p){
-    paused=p;
-    root.classList.toggle('paused', paused);
-    btnToggle.textContent = paused ? '继续' : '暂停';
-    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
-    if (paused) { freezeAll(); } else { thawAll(); }
-    reschedule();
-  }
-  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
-  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ show(s-1); if(!paused) reschedule(); });
-  root.querySelector('[data-act="next"]').addEventListener('click', function(){ show(s+1); if(!paused) reschedule(); });
+  btnNext.addEventListener('click', advance);
   show(0);
-  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;

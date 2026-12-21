@@ -44,13 +44,13 @@
 
   .kvpool{display:flex;gap:3px;margin-top:2px}
   .pg{flex:1 1 0;height:14px;border-radius:3px;background:var(--cell);border:1px solid var(--line)}
-  .stage.hot .pg{animation:pg 1.4s ease-in-out infinite;animation-delay:calc(var(--d)*.09s)}
+  .stage.hot .pg{animation:pg 1.4s ease-in-out 2;animation-delay:calc(var(--d)*.09s)}
   @keyframes pg{0%,100%{background:var(--cell);border-color:var(--line)}45%{background:var(--accent);border-color:var(--accent)}}
   .kvnote{font-size:10px;color:var(--ink-3);line-height:1.45}
 
   .heads{display:flex;align-items:flex-end;gap:2px;height:34px}
   .hbar{flex:1 1 0;background:var(--accent-soft);border-radius:2px 2px 0 0;height:calc(var(--h)*1%);min-height:3px}
-  .stage.hot .hbar{animation:hb .8s ease-in-out infinite alternate;animation-delay:calc(var(--d)*.04s)}
+  .stage.hot .hbar{animation:hb .8s ease-in-out 3 alternate;animation-delay:calc(var(--d)*.04s)}
   @keyframes hb{from{background:var(--accent-soft)}to{background:var(--accent)}}
   .hx{display:flex;align-items:center;gap:6px;margin-top:5px}
   .hx .ar{color:var(--ink-3);font-family:var(--mono);font-size:11px}
@@ -59,7 +59,7 @@
   .dots{display:flex;flex-wrap:wrap;gap:3px;margin-top:2px}
   .dot{width:9px;height:9px;border-radius:2px;background:var(--cell)}
   .dot.sel{background:var(--accent-soft)}
-  .stage.hot .dot.sel{animation:dt 1.6s ease-in-out infinite;animation-delay:calc(var(--d)*.1s)}
+  .stage.hot .dot.sel{animation:dt 1.6s ease-in-out 2;animation-delay:calc(var(--d)*.1s)}
   .stage.hot .dot:not(.sel){opacity:.45}
   @keyframes dt{0%,100%{background:var(--accent-soft);transform:scale(1)}45%{background:var(--accent);transform:scale(1.25)}}
   .dk{font-family:var(--mono);font-size:10px;color:var(--ink-3);display:flex;justify-content:space-between;gap:4px}
@@ -138,9 +138,7 @@
     <div class="cap" id="cap"></div>
     <div class="pips" id="pips"></div>
     <div class="controls" role="group" aria-label="动画控制">
-      <button type="button" class="cbtn main" data-act="toggle" aria-label="暂停动画">暂停</button>
-      <button type="button" class="cbtn" data-act="prev" aria-label="上一步">‹ 上一步</button>
-      <button type="button" class="cbtn" data-act="next" aria-label="下一步">下一步 ›</button>
+      <button type="button" class="cbtn main" data-act="next" aria-label="下一步">下一步 ›</button>
     </div>
   </div>
 </div>
@@ -202,27 +200,13 @@
       s.classList.toggle('done', idx<i);
     });
   }
-  var paused=false, btnToggle=root.querySelector('.cbtn.main');
-  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function reschedule(){
-    if(timer){ clearInterval(timer); timer=null; }
-    if(!paused){ timer=setInterval(function(){ show(i+1); }, 3600); }
+  var btnNext=root.querySelector('[data-act="next"]');
+  function advance(){
+    show(i+1);
+    btnNext.textContent = (i===caps.length-1) ? '回到开头 ↺' : '下一步 ›';
   }
-  function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
-  function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
-  function setPaused(p){
-    paused=p;
-    root.classList.toggle('paused', paused);
-    btnToggle.textContent = paused ? '继续' : '暂停';
-    btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
-    if (paused) { freezeAll(); } else { thawAll(); }
-    reschedule();
-  }
-  btnToggle.addEventListener('click', function(){ setPaused(!paused); });
-  root.querySelector('[data-act="prev"]').addEventListener('click', function(){ show(i-1); if(!paused) reschedule(); });
-  root.querySelector('[data-act="next"]').addEventListener('click', function(){ show(i+1); if(!paused) reschedule(); });
+  btnNext.addEventListener('click', advance);
   show(0);
-  if (reduced){ setPaused(true); } else { reschedule(); }
 })();
 (function () {
   var last = 0;
