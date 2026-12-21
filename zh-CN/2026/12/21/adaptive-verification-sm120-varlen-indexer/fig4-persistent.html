@@ -57,7 +57,7 @@
   .cell{font-family:var(--mono);font-size:9.5px;text-align:center;padding:4px 2px;border-radius:5px;border:1px solid var(--line);background:var(--bg);color:var(--ink-2);white-space:nowrap;overflow:hidden}
   .cell.p{background:var(--tealw);border-color:var(--teals);color:var(--teal)}
   .cell.s{background:var(--amberw);border-color:var(--ambers);color:var(--amber)}
-  .lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
+  #b-lanes.on .cell{animation:lm 2.4s linear infinite;animation-delay:calc(var(--k)*.62s)}
   @keyframes lm{
     0%,100%{box-shadow:none;filter:none}
     14%{box-shadow:0 0 0 2px var(--accent);filter:saturate(1.3)}
@@ -82,10 +82,10 @@
     .segflow{flex-wrap:wrap}
   }
   @media (prefers-reduced-motion:reduce){
-    .lanes.on .cell,.sync.on code{animation:none}
+    #b-lanes.on .cell,.sync.on code{animation:none}
     .blk{transition:none}
   }
-  #fig.paused .lanes.on .cell,#fig.paused .sync.on code{animation-play-state:paused}
+  #fig.paused #b-lanes.on .cell,#fig.paused .sync.on code{animation-play-state:paused}
 
   /* 动画控制 */
   .widget{cursor:default}
@@ -96,6 +96,8 @@
   .cbtn:active{transform:translateY(1px)}
   .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
   .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  /* 暂停时冻结一切动效（包含步进后才新触发的局部动画） */
+  #fig.paused *,#fig.paused *::before,#fig.paused *::after{animation-play-state:paused !important;transition:none !important}
 </style>
 </head>
 <body>
@@ -223,11 +225,14 @@
     if(timer){ clearInterval(timer); timer=null; }
     if(!paused){ timer=setInterval(function(){ show(s+1); }, 3600); }
   }
+  function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
+  function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
   function setPaused(p){
     paused=p;
     root.classList.toggle('paused', paused);
     btnToggle.textContent = paused ? '继续' : '暂停';
     btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
+    if (paused) { freezeAll(); } else { thawAll(); }
     reschedule();
   }
   btnToggle.addEventListener('click', function(){ setPaused(!paused); });

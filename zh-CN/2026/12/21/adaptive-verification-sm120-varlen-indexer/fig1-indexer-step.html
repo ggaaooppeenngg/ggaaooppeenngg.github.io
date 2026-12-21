@@ -91,6 +91,8 @@
   .cbtn:active{transform:translateY(1px)}
   .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
   .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  /* 暂停时冻结一切动效（包含步进后才新触发的局部动画） */
+  #fig.paused *,#fig.paused *::before,#fig.paused *::after{animation-play-state:paused !important;transition:none !important}
 </style>
 </head>
 <body>
@@ -206,11 +208,14 @@
     if(timer){ clearInterval(timer); timer=null; }
     if(!paused){ timer=setInterval(function(){ show(i+1); }, 3600); }
   }
+  function freezeAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.pause(); }); }catch(e){} } }
+  function thawAll(){ if(root.getAnimations){ try{ root.getAnimations({subtree:true}).forEach(function(a){ a.play(); }); }catch(e){} } }
   function setPaused(p){
     paused=p;
     root.classList.toggle('paused', paused);
     btnToggle.textContent = paused ? '继续' : '暂停';
     btnToggle.setAttribute('aria-label', paused ? '继续播放' : '暂停动画');
+    if (paused) { freezeAll(); } else { thawAll(); }
     reschedule();
   }
   btnToggle.addEventListener('click', function(){ setPaused(!paused); });
