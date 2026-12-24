@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222"><meta name="generator" content="Hexo 7.3.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+  <meta name="google-site-verification" content="_85tctgPWrqH2EPVuuD5IT6KE-tW8nH0hTISJDMnShg">
+  <meta name="baidu-site-verification" content="bb16c5b1fd3302c18e0015bef11eea42">
+
+<link rel="stylesheet" href="/css/main.css">
+
+
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha256-dABdfBfUoC8vJUBOwGVdm8L9qlMWaHTIfXt+7GnZCIo=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.css" integrity="sha256-gkQVf8UKZgQ0HyuxL/VnacadJ+D2Kox2TCEBuNQg5+w=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="本文整理了在 H200（SM90 Hopper）上部署 DeepSeek-V4 &#x2F; GLM-5 等大模型推理的实操经验，覆盖量化后端选择、KV Cache 稳定性、PCIe 降频排障、FP8 KV 精度与容量估算等真实场景。不是理论分析——都是踩过的坑。 文中数据来自 H200 &#x2F; H20 &#x2F; AWS H200 与单机 8×L40，均在对应小节注明环境。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="H200 推理实操手册：从后端选择到踩坑排障">
+<meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/08/04/H200-%E6%8E%A8%E7%90%86%E5%AE%9E%E6%93%8D%E6%89%8B%E5%86%8C-%E4%BB%8E%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9%E5%88%B0%E8%B8%A9%E5%9D%91%E6%8E%92%E9%9A%9C/index.html">
+<meta property="og:site_name" content="ggaaooppeenngg">
+<meta property="og:description" content="本文整理了在 H200（SM90 Hopper）上部署 DeepSeek-V4 &#x2F; GLM-5 等大模型推理的实操经验，覆盖量化后端选择、KV Cache 稳定性、PCIe 降频排障、FP8 KV 精度与容量估算等真实场景。不是理论分析——都是踩过的坑。 文中数据来自 H200 &#x2F; H20 &#x2F; AWS H200 与单机 8×L40，均在对应小节注明环境。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-08-03T16:40:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T10:55:00.278Z">
+<meta property="article:author" content="ggaaooppeenngg">
+<meta property="article:tag" content="vLLM">
+<meta property="article:tag" content="DeepSeek">
+<meta property="article:tag" content="SGLang">
+<meta property="article:tag" content="LLM推理">
+<meta property="article:tag" content="MXFP4">
+<meta property="article:tag" content="HiCache">
+<meta property="article:tag" content="FP8">
+<meta property="article:tag" content="H200">
+<meta property="article:tag" content="排障">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://ggaaooppeenngg.github.io/zh-CN/2026/08/04/H200-%E6%8E%A8%E7%90%86%E5%AE%9E%E6%93%8D%E6%89%8B%E5%86%8C-%E4%BB%8E%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9%E5%88%B0%E8%B8%A9%E5%9D%91%E6%8E%92%E9%9A%9C/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":true,"permalink":"https://ggaaooppeenngg.github.io/zh-CN/2026/08/04/H200-%E6%8E%A8%E7%90%86%E5%AE%9E%E6%93%8D%E6%89%8B%E5%86%8C-%E4%BB%8E%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9%E5%88%B0%E8%B8%A9%E5%9D%91%E6%8E%92%E9%9A%9C/","path":"zh-CN/2026/08/04/H200-推理实操手册-从后端选择到踩坑排障/","title":"H200 推理实操手册：从后端选择到踩坑排障"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>H200 推理实操手册：从后端选择到踩坑排障 | ggaaooppeenngg</title>
+  
+    <script async src="https://www.googletagmanager.com/gtag/js?id=UA-62096626-1"></script>
+  <script class="next-config" data-name="google_analytics" type="application/json">{"tracking_id":"UA-62096626-1","only_pageview":false,"measure_protocol_api_secret":null}</script>
+  <script src="/js/third-party/analytics/google-analytics.js"></script>
+
+  <script src="/js/third-party/analytics/baidu-analytics.js"></script>
+  <script async src="https://hm.baidu.com/hm.js?bb16c5b1fd3302c18e0015bef11eea42"></script>
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">ggaaooppeenngg</p>
+      <i class="logo-line"></i>
+    </a>
+      <p class="site-subtitle" itemprop="description">为什么计算机科学是无限的但生命是有限的</p>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">229</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">121</span></a></li>
+  </ul>
+</nav>
+
+
+
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%80%E3%80%81H200-%E7%A1%AC%E4%BB%B6%E5%9F%BA%E7%BA%BF"><span class="nav-number">1.</span> <span class="nav-text">一、H200 硬件基线</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%BA%8C%E3%80%81MXFP4-MoE-%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9"><span class="nav-number">2.</span> <span class="nav-text">二、MXFP4 MoE 后端选择</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-H200-%E8%B5%B0%E5%93%AA%E4%B8%AA%E5%90%8E%E7%AB%AF%EF%BC%9F"><span class="nav-number">2.1.</span> <span class="nav-text">2.1 H200 走哪个后端？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-FlashInfer-CUTLASS-vs-Marlin-%E5%AE%9E%E6%B5%8B%E5%AF%B9%E6%AF%94"><span class="nav-number">2.2.</span> <span class="nav-text">2.2 FlashInfer CUTLASS vs Marlin 实测对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%89%E3%80%81FP8-GEMM-%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9"><span class="nav-number">3.</span> <span class="nav-text">三、FP8 GEMM 后端选择</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-SGLang-%E5%9C%A8-H200-%E4%B8%8A%E7%9A%84%E9%BB%98%E8%AE%A4%E8%A1%8C%E4%B8%BA"><span class="nav-number">3.1.</span> <span class="nav-text">3.1 SGLang 在 H200 上的默认行为</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-DeepGEMM-%E7%9A%84-scale-%E6%A0%BC%E5%BC%8F"><span class="nav-number">3.2.</span> <span class="nav-text">3.2 DeepGEMM 的 scale 格式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-wo-a-%E7%9A%84%E7%89%B9%E5%8C%96%E8%B7%AF%E5%BE%84"><span class="nav-number">3.3.</span> <span class="nav-text">3.3 wo_a 的特化路径</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%9B%9B%E3%80%81HiCache-%E7%A8%B3%E5%AE%9A%E6%80%A7%EF%BC%9A%E4%BB%8E%E9%A2%91%E7%B9%81%E5%B4%A9%E6%BA%83%E5%88%B0-12-%E5%B0%8F%E6%97%B6%E9%95%BF%E7%A8%B3"><span class="nav-number">4.</span> <span class="nav-text">四、HiCache 稳定性：从频繁崩溃到 12 小时长稳</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E9%97%AE%E9%A2%98%EF%BC%9APP-%E6%A8%A1%E5%BC%8F%E4%B8%8B-ack-theft"><span class="nav-number">4.1.</span> <span class="nav-text">4.1 问题：PP 模式下 ack theft</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E6%A0%B9%E5%9B%A0%EF%BC%9APP-%E9%97%B4-CUDA-event-%E5%AE%8C%E6%88%90%E6%97%B6%E9%97%B4%E4%B8%8D%E5%90%8C%E6%AD%A5"><span class="nav-number">4.2.</span> <span class="nav-text">4.2 根因：PP 间 CUDA event 完成时间不同步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E4%BF%AE%E5%A4%8D%EF%BC%9A%E8%B7%A8%E8%BF%9B%E7%A8%8B%E5%90%8C%E6%AD%A5"><span class="nav-number">4.3.</span> <span class="nav-text">4.3 修复：跨进程同步</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%BA%94%E3%80%81AWS-H200-%E8%B8%A9%E5%9D%91%EF%BC%9APCIe-Gen4-%E9%99%8D%E9%A2%91%E5%AF%BC%E8%87%B4%E5%90%9E%E5%90%90%E5%87%8F%E5%8D%8A"><span class="nav-number">5.</span> <span class="nav-text">五、AWS H200 踩坑：PCIe Gen4 降频导致吞吐减半</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E7%8E%B0%E8%B1%A1"><span class="nav-number">5.1.</span> <span class="nav-text">5.1 现象</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E6%A0%B9%E5%9B%A0"><span class="nav-number">5.2.</span> <span class="nav-text">5.2 根因</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E6%8E%92%E6%9F%A5%E6%96%B9%E6%B3%95"><span class="nav-number">5.3.</span> <span class="nav-text">5.3 排查方法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E9%A2%9D%E5%A4%96%E9%97%AE%E9%A2%98"><span class="nav-number">5.4.</span> <span class="nav-text">5.4 额外问题</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-5-%E7%BB%93%E8%AE%BA"><span class="nav-number">5.5.</span> <span class="nav-text">5.5 结论</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%AD%E3%80%81GLM-5-FP8-KV-Cache-%E7%B2%BE%E5%BA%A6%E9%97%AE%E9%A2%98"><span class="nav-number">6.</span> <span class="nav-text">六、GLM-5 FP8 KV Cache 精度问题</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E9%97%AE%E9%A2%98"><span class="nav-number">6.1.</span> <span class="nav-text">6.1 问题</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E6%A0%B9%E5%9B%A0"><span class="nav-number">6.2.</span> <span class="nav-text">6.2 根因</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E4%BF%AE%E5%A4%8D"><span class="nav-number">6.3.</span> <span class="nav-text">6.3 修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-FP8-KV-Cache-%E6%A0%BC%E5%BC%8F%E5%A4%87%E5%BF%98"><span class="nav-number">6.4.</span> <span class="nav-text">6.4 FP8 KV Cache 格式备忘</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%83%E3%80%81KV-Cache-%E5%AE%B9%E9%87%8F%E4%BC%B0%E7%AE%97"><span class="nav-number">7.</span> <span class="nav-text">七、KV Cache 容量估算</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%AB%E3%80%81AIC-%E8%8A%AF%E7%89%87%E9%80%82%E9%85%8D"><span class="nav-number">8.</span> <span class="nav-text">八、AIC 芯片适配</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-SOL-%E6%A8%A1%E5%BC%8F"><span class="nav-number">8.1.</span> <span class="nav-text">8.1 SOL 模式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E8%B7%A8%E5%8E%82%E5%95%86-GPU-%E8%AF%84%E6%B5%8B"><span class="nav-number">8.2.</span> <span class="nav-text">8.2 跨厂商 GPU 评测</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B9%9D%E3%80%81Benchmark-%E6%95%B0%E6%8D%AE%E6%B1%87%E6%80%BB"><span class="nav-number">9.</span> <span class="nav-text">九、Benchmark 数据汇总</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-DeepSeek-R1-%E5%A4%9A%E6%9C%BA%EF%BC%888xH20-%C3%97-2-%E5%8F%B0%EF%BC%89"><span class="nav-number">9.1.</span> <span class="nav-text">9.1 DeepSeek R1 多机（8xH20 × 2 台）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E5%8D%95%E6%9C%BA-PD-%E5%88%86%E7%A6%BB%EF%BC%888%C3%97L40%EF%BC%89"><span class="nav-number">9.2.</span> <span class="nav-text">9.2 单机 PD 分离（8×L40）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%8D%81%E3%80%81%E7%BB%8F%E9%AA%8C%E6%80%BB%E7%BB%93"><span class="nav-number">10.</span> <span class="nav-text">十、经验总结</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9%E9%80%9F%E6%9F%A5"><span class="nav-number">10.1.</span> <span class="nav-text">后端选择速查</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B8%B8%E8%A7%81%E5%9D%91"><span class="nav-number">10.2.</span> <span class="nav-text">常见坑</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#%E5%B7%A5%E5%85%B7%E9%93%BE"><span class="nav-number">10.3.</span> <span class="nav-text">工具链</span></a></li></ol></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+  <p class="site-author-name" itemprop="name">ggaaooppeenngg</p>
+  <div class="site-description" itemprop="description">为什么计算机科学是无限的但生命是有限的</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">121</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">23</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">229</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="links-of-author animated">
+      <span class="links-of-author-item">
+        <a href="https://github.com/ggaaooppeenngg" title="GitHub → https:&#x2F;&#x2F;github.com&#x2F;ggaaooppeenngg" rel="noopener me" target="_blank"><i class="github fa-fw"></i>GitHub</a>
+      </span>
+      <span class="links-of-author-item">
+        <a href="mailto:peng.gao.dut@gmail.com" title="E-Mail → mailto:peng.gao.dut@gmail.com" rel="noopener me" target="_blank"><i class="envelope fa-fw"></i>E-Mail</a>
+      </span>
+  </div>
+
+        </div>
+      </div>
+        <div class="back-to-top animated" role="button" aria-label="返回顶部">
+          <i class="fa fa-arrow-up"></i>
+          <span>0%</span>
+        </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://ggaaooppeenngg.github.io/zh-CN/2026/08/04/H200-%E6%8E%A8%E7%90%86%E5%AE%9E%E6%93%8D%E6%89%8B%E5%86%8C-%E4%BB%8E%E5%90%8E%E7%AB%AF%E9%80%89%E6%8B%A9%E5%88%B0%E8%B8%A9%E5%9D%91%E6%8E%92%E9%9A%9C/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="ggaaooppeenngg">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="ggaaooppeenngg">
+      <meta itemprop="description" content="为什么计算机科学是无限的但生命是有限的">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="H200 推理实操手册：从后端选择到踩坑排障 | ggaaooppeenngg">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          H200 推理实操手册：从后端选择到踩坑排障
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+
+      <time title="创建时间：2026-08-04 00:40:00" itemprop="dateCreated datePublished" datetime="2026-08-04T00:40:00+08:00">2026-08-04</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar-check"></i>
+      </span>
+      <span class="post-meta-item-text">更新于</span>
+      <time title="修改时间：2026-12-24 18:55:00" itemprop="dateModified" datetime="2026-12-24T18:55:00+08:00">2026-12-24</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%8A%80%E6%9C%AF/" itemprop="url" rel="index"><span itemprop="name">技术</span></a>
+        </span>
+    </span>
+
+  
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>本文整理了在 H200（SM90 Hopper）上部署 DeepSeek-V4 / GLM-5 等大模型推理的实操经验，覆盖量化后端选择、KV Cache 稳定性、PCIe 降频排障、FP8 KV 精度与容量估算等真实场景。不是理论分析——都是踩过的坑。</p>
+<p>文中数据来自 H200 / H20 / AWS H200 与单机 8×L40，均在对应小节注明环境。</p>
+</blockquote>
+<span id="more"></span>
+<h2 id="一、H200-硬件基线">一、H200 硬件基线</h2>
+<p>先对齐一下硬件规格，后面的所有分析都基于这组数字：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>H200 数值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>BF16 Tensor Core（稠密 / 含 2:4 稀疏）</td>
+<td>989 / 1,979 TFLOPS</td>
+</tr>
+<tr>
+<td>FP8 Tensor Core（稠密 / 含 2:4 稀疏）</td>
+<td>1,979 / 3,958 TFLOPS</td>
+</tr>
+<tr>
+<td>HBM3e 容量</td>
+<td>141 GB</td>
+</tr>
+<tr>
+<td>HBM 带宽</td>
+<td>4.8 TB/s</td>
+</tr>
+<tr>
+<td>NVLink 带宽</td>
+<td>900 GB/s</td>
+</tr>
+<tr>
+<td>架构</td>
+<td>SM90 (Hopper)</td>
+</tr>
+</tbody>
+</table>
+<blockquote>
+<p>NVIDIA 官网的 1,979 / 3,958 TFLOPS 是<strong>含 2:4 稀疏</strong>的数字，稠密口径要减半；H200 没有原生 FP4 Tensor Core。后文提到算力上限时都按稠密口径。</p>
+</blockquote>
+<p>本文的很多结论是「后端 A 比后端 B 快多少」这种必须实测才能得到的数字，硬件不同结果就变。手上没有 H200 的话，<a target="_blank" rel="noopener" href="https://runpod.io?ref=ux221dem">RunPod</a> 上能按小时租到 H200 / H100 / RTX PRO 6000，验证一个后端选择通常一两个小时就够，比申请集群配额快得多。</p>
+<p><strong>关键区分</strong>：H200 有原生 FP8 Tensor Core（E4M3 / E5M2），但没有 OCP MXFP8 要求的块缩放（UE8M0）硬件支持——MXFP8 是 Blackwell (SM100) 才引入的，H200 上只能走软件路径，性能很差。这直接影响后面的量化后端选择。</p>
+<h2 id="二、MXFP4-MoE-后端选择">二、MXFP4 MoE 后端选择</h2>
+<h3 id="2-1-H200-走哪个后端？">2.1 H200 走哪个后端？</h3>
+<p>DeepSeek-V4 系列在 MoE 层使用 MXFP4 量化权重 + BF16 激活。vLLM 的 <code>select_mxfp4_moe_backend</code> 函数按优先级选后端：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">FLASHINFER_TRTLLM_MXFP4_MXFP8   → 需要 SM100+ (Blackwell)，H200 跳过</span><br><span class="line">DEEPGEMM_MXFP4                   → 需要 SM100+ (Blackwell)，H200 跳过</span><br><span class="line">FLASHINFER_CUTLASS_MXFP4_BF16   → SM90 可用，BF16 激活（vLLM 在 H200 上走这里）</span><br><span class="line">MARLIN                            → SM80 / SM90 兜底，BF16 激活（SGLang 或调试时用）</span><br></pre></td></tr></table></figure>
+<p><strong>结论</strong>：H200 没有原生 FP4 Tensor Core，MXFP4 权重只能反量化后以 BF16 参与计算（W4A16）。vLLM 落点是 <strong>FLASHINFER_CUTLASS_MXFP4_BF16</strong>，SGLang 侧常用 <strong>Marlin</strong>，都退化为 BF16 激活，做不了 W4A8。</p>
+<h3 id="2-2-FlashInfer-CUTLASS-vs-Marlin-实测对比">2.2 FlashInfer CUTLASS vs Marlin 实测对比</h3>
+<p>在 H200 上用 DeepSeek-V4-Flash（256 experts, topk=6, TP=4；两者都用 BF16 激活）实测：</p>
+<table>
+<thead>
+<tr>
+<th>Concurrency</th>
+<th>FlashInfer CUTLASS MXFP4</th>
+<th>Marlin</th>
+<th>差距</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>conc=1</td>
+<td>20.2 tok/s/GPU</td>
+<td>20.5 tok/s/GPU</td>
+<td>≈持平</td>
+</tr>
+<tr>
+<td>conc=2</td>
+<td>42.1 tok/s/GPU</td>
+<td>28.1 tok/s/GPU</td>
+<td><strong>+50%</strong></td>
+</tr>
+<tr>
+<td>conc=4</td>
+<td>32.5 tok/s/GPU</td>
+<td>31.8 tok/s/GPU</td>
+<td>≈持平</td>
+</tr>
+</tbody>
+</table>
+<p><strong>为什么 conc=2 差距最大？</strong></p>
+<ol>
+<li>FlashInfer 的 Expert-First + Grouped GEMM：一次 launch 处理所有 256 个 expert，TMA 预取下一个 tile</li>
+<li>中等 batch 下每个 expert 分到 2-3 个 token，GEMM tile 够大，WGMMA 饱和</li>
+<li>Warp Specialization：Producer 搬数据，Consumer 计算，完美 overlap</li>
+</ol>
+<p><strong>Marlin 的劣势</strong>：Token-First 遍历导致权重反复换入换出，无 TMA（用 <code>cp.async</code>），无法全 fuse（中间结果写回 GMEM）。</p>
+<p><strong>为什么 conc=4 差距消失？</strong> Prefill 主导后（85%+ 时间），MoE decode 的优化被稀释。即使 MoE 快 50%，总体提升也只有 ~7.5%。</p>
+<blockquote>
+<p>关于 FlashInfer MXFP4 的完整架构解析（TMA + WGMMA + Warp Specialization），参见 <a href="/zh-CN/2026/06/01/FlashInfer-MXFP4-MoE-%E6%B7%B1%E5%BA%A6%E5%88%86%E6%9E%90/">FlashInfer MXFP4 MoE 后端深度分析</a>。</p>
+</blockquote>
+<h2 id="三、FP8-GEMM-后端选择">三、FP8 GEMM 后端选择</h2>
+<h3 id="3-1-SGLang-在-H200-上的默认行为">3.1 SGLang 在 H200 上的默认行为</h3>
+<p>SGLang 的 <code>dispatch_w8a8_block_fp8_linear</code> 支持 7 种后端：<code>flashinfer_trtllm</code> / <code>flashinfer_cutlass</code> / <code>flashinfer_deepgemm</code> / <code>cutlass</code> / <code>deep_gemm</code> / <code>triton</code> / <code>aiter</code>。</p>
+<p>AUTO 模式优先级：<strong>DeepGEMM → FlashInfer TRTLLM (Blackwell) → CUTLASS (Hopper+) → AITER (AMD) → Triton</strong></p>
+<p>在 H100/H200 上：</p>
+<table>
+<thead>
+<tr>
+<th>位置</th>
+<th>默认后端</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Attention dense 层（wqkv_a, wq_b, wo_b）</td>
+<td>DeepGEMM</td>
+<td>AUTO 优先级最高</td>
+</tr>
+<tr>
+<td>wo_a（group einsum）</td>
+<td>DeepGEMM</td>
+<td>无条件写死，不随 <code>--fp8-gemm-backend</code> 切换</td>
+</tr>
+<tr>
+<td>MoE 层</td>
+<td>DeepGEMM</td>
+<td><code>grouped_gemm_nt_f8f8bf16_&#123;contig,masked&#125;</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>显式切换</strong>：用 <code>--fp8-gemm-backend=&lt;name&gt;</code> 覆盖 AUTO；H200 上不在 AUTO 默认路径的后端都需要显式设置（<code>flashinfer_trtllm</code> 只在 Blackwell 的 AUTO 列表里）。</p>
+<h3 id="3-2-DeepGEMM-的-scale-格式">3.2 DeepGEMM 的 scale 格式</h3>
+<p>DeepGEMM 系列内核的 scale 统一用 <strong>UE8M0</strong> 格式（unsigned 8-bit exponent only，无尾数）。权重 scale 加载时需要 <code>deep_gemm.transform_sf_into_required_layout</code> 重排成 DeepGEMM 需要的 SF layout。</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 加载权重时的 scale 重排</span></span><br><span class="line">o_s = deep_gemm.ceil_to_ue8m0(o_s)</span><br><span class="line">deep_gemm.transform_sf_into_required_layout(</span><br><span class="line">    weight_scale_inv, </span><br><span class="line">    layout=...</span><br><span class="line">)</span><br></pre></td></tr></table></figure>
+<h3 id="3-3-wo-a-的特化路径">3.3 wo_a 的特化路径</h3>
+<p><code>wo_a</code> 是 V4 新增的 group-merged 输出投影，直接调 <code>deep_gemm.fp8_einsum</code>，跳过标准 Linear 接口：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">deep_gemm.fp8_einsum(</span><br><span class="line">    <span class="string">&quot;bhr,hdr-&gt;bhd&quot;</span>,</span><br><span class="line">    (o_fp8.view(T,G,D), o_s.view(T,G,-<span class="number">1</span>)),</span><br><span class="line">    (<span class="variable language_">self</span>.wo_a.weight.view(G,R,D), <span class="variable language_">self</span>.wo_a.weight_scale_inv.data),</span><br><span class="line">    output,</span><br><span class="line">    recipe=(<span class="number">1</span>,<span class="number">1</span>,<span class="number">128</span>)  <span class="comment"># activation per-token, weight 128×128 block</span></span><br><span class="line">)</span><br></pre></td></tr></table></figure>
+<p>这条路径<strong>无条件走 DeepGEMM</strong>，不受 <code>--fp8-gemm-backend</code> 影响。</p>
+<h2 id="四、HiCache-稳定性：从频繁崩溃到-12-小时长稳">四、HiCache 稳定性：从频繁崩溃到 12 小时长稳</h2>
+<h3 id="4-1-问题：PP-模式下-ack-theft">4.1 问题：PP 模式下 ack theft</h3>
+<p>在 PP2+TP8 配置下（Scheduler 0 管 PP0 ranks 0~7，Scheduler 1 管 PP1 ranks 8~15），PP1 的 <code>writing_check()</code> 调用绕过了 <code>check_hicache_events</code> 的 guard，导致 <strong>PP1 消费了本该由 PP0 处理的 write_ack</strong>（ack theft），造成 PP0 端的 pending event 永远无法完成。</p>
+<h3 id="4-2-根因：PP-间-CUDA-event-完成时间不同步">4.2 根因：PP 间 CUDA event 完成时间不同步</h3>
+<p>PP0 和 PP1 是独立的 GPU，拷贝速度不同，管不同层的 KV cache，但 <strong>radix tree 的逻辑结构必须一致</strong>——相同的 prefix 节点在 PP0 和 PP1 上必须有相同的状态（evicted/backuped/lock_ref）。</p>
+<h3 id="4-3-修复：跨进程同步">4.3 修复：跨进程同步</h3>
+<p>将 PP1 的 write/load event 同步改为<strong>与 PP0 跨进程同步</strong>，而非使用本地独立 CUDA event 同步：</p>
+<ol>
+<li>PP0 的 <code>writing_check()</code> 决定 finalize N 个 event</li>
+<li>通过 <code>PPHiCacheEventsReq</code> 控制请求 + TP all_reduce 同步，把 N 传给 PP1</li>
+<li>PP1 收到后 <code>_replay_write_finalize(N)</code>——不管 PP1 实际完成了几个，强制按 N 个来操作树</li>
+</ol>
+<p>这样 PP1 的 radix tree 操作序列和 PP0 完全一致，<code>match_prefix</code> 返回相同结果。</p>
+<p><strong>结果</strong>：PP2 稳定运行 12 小时，不再出现 pending event 卡死。</p>
+<blockquote>
+<p>完整的 HiCache 时序分析（Load/Write 延迟差异、PP 间 count sync）参见 <a href="/zh-CN/2026/04/29/SGLang-PP-%E4%B8%8E-HiCache-%E6%97%B6%E5%BA%8F%E5%88%86%E6%9E%90/">SGLang PP 与 HiCache 时序分析</a>。</p>
+</blockquote>
+<h2 id="五、AWS-H200-踩坑：PCIe-Gen4-降频导致吞吐减半">五、AWS H200 踩坑：PCIe Gen4 降频导致吞吐减半</h2>
+<h3 id="5-1-现象">5.1 现象</h3>
+<p>在 AWS H200 实例上启用 HiCache 后，吞吐从 150 万 TPM 暴跌到 80 万 TPM，降幅 ~50%。</p>
+<h3 id="5-2-根因">5.2 根因</h3>
+<p>AWS H200 实例搭配的是 <strong>AMD Milan CPU</strong>，AMD Milan 的 PCIe 控制器在与 H200 GPU 协商时，auto-negotiation 会降级到 <strong>PCIe Gen4</strong>（而非 Gen5）。HiCache 的 Host→GPU KV cache 传输依赖 PCIe 带宽，Gen4 的带宽只有 Gen5 的一半，导致存储-计算效率变负——搬 KV cache 的时间超过了重新计算的时间。</p>
+<h3 id="5-3-排查方法">5.3 排查方法</h3>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 检查 PCIe 链路速度</span></span><br><span class="line">nvidia-smi -q | grep -A 2 <span class="string">&quot;PCI&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 期望输出:</span></span><br><span class="line"><span class="comment">#   Link Speed: 64 GT/s PCIe (Gen5)</span></span><br><span class="line"><span class="comment"># 实际输出:</span></span><br><span class="line"><span class="comment">#   Link Speed: 32 GT/s PCIe (Gen4)  ← 降级了</span></span><br></pre></td></tr></table></figure>
+<h3 id="5-4-额外问题">5.4 额外问题</h3>
+<p>AWS H200 实例还有 <strong>GPU dropout</strong> 问题——部分 GPU（尤其是尾号 <code>fda8</code> 的卡）会随机掉线，需要频繁换卡。</p>
+<h3 id="5-5-结论">5.5 结论</h3>
+<p>在 AWS H200 上跑 HiCache 需要谨慎评估 PCIe 拓扑。如果是 AMD Milan 平台，建议：</p>
+<ul>
+<li>禁用 HiCache，或</li>
+<li>降低 HiCache 的依赖程度（减小 host cache 比例），或</li>
+<li>迁移到 Intel Sapphire Rapids 平台</li>
+</ul>
+<h2 id="六、GLM-5-FP8-KV-Cache-精度问题">六、GLM-5 FP8 KV Cache 精度问题</h2>
+<h3 id="6-1-问题">6.1 问题</h3>
+<p>GLM-5 开启 FP8 KV Cache 后，AIME2025 等数据集精度下降，未达到预期的 0.95 精度。</p>
+<h3 id="6-2-根因">6.2 根因</h3>
+<p>MLA（Multi-Head Latent Attention）缺少 <code>load_kv_scale</code> 支持，导致 <code>k_scale</code> / <code>v_scale</code> 配置不生效——KV Cache 在反量化时使用了错误的（或缺失的）scale，精度受损。</p>
+<h3 id="6-3-修复">6.3 修复</h3>
+<ol>
+<li>定位 MLA 缺少 <code>load_kv_scale</code> 的问题</li>
+<li>重新编译 <code>sgl-kernel</code>，补上 scale 加载逻辑</li>
+<li>在 AIME2025 等数据集上重新验证，达到预期 <strong>0.95 精度</strong></li>
+</ol>
+<h3 id="6-4-FP8-KV-Cache-格式备忘">6.4 FP8 KV Cache 格式备忘</h3>
+<p>FlashMLA 的 FP8 KV Cache 每 token 占 656 bytes：</p>
+<ul>
+<li>512 bytes：NoPE 部分 FP8 E4M3 量化（512 × 1 byte）</li>
+<li>16 bytes：4 个 FP32 scale（每 128 个值共享一个 scale）</li>
+<li>128 bytes：RoPE 部分保持 BF16（64 × 2 bytes，不量化）</li>
+</ul>
+<p><strong>为什么 RoPE 不量化？</strong> 位置编码对误差敏感，量化会导致长上下文性能显著下降。</p>
+<h2 id="七、KV-Cache-容量估算">七、KV Cache 容量估算</h2>
+<p>DeepSeek-V4-Pro 混合精度 KV Cache（FP8 KV + FP4 Indexer）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">1M tokens ≈ 4.84 GiB（约 5 KiB/token）</span><br><span class="line">压缩比：~17.3x（相比 BF16 全精度，压缩到原来的约 1/17.3）</span><br></pre></td></tr></table></figure>
+<p>口径：FP8 c128 + FP8 c4 + FP4 index 的组合；MLA latent 把 7168 维压到 512 维，再叠加 FP8 量化。</p>
+<h2 id="八、AIC-芯片适配">八、AIC 芯片适配</h2>
+<h3 id="8-1-SOL-模式">8.1 SOL 模式</h3>
+<p>在 AIC 芯片上跑通 SOL 模式，配置 MoE backend 为 w4a16：</p>
+<ul>
+<li>性能：1650 TPGS（ISL=9k, OSL=900）</li>
+<li>By-layer 对比：HCA attention 层精度 80%，MoE 层 59%</li>
+</ul>
+<h3 id="8-2-跨厂商-GPU-评测">8.2 跨厂商 GPU 评测</h3>
+<p>做过 NVIDIA / AIC 横向评测，AIC 的瓶颈主要在 MoE 层的精度和性能差距。</p>
+<h2 id="九、Benchmark-数据汇总">九、Benchmark 数据汇总</h2>
+<h3 id="9-1-DeepSeek-R1-多机（8xH20-×-2-台）">9.1 DeepSeek R1 多机（8xH20 × 2 台）</h3>
+<p>配置：8TP × 2PP，RDMA 16 个 ConnectX-7 做 8 个 bond。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">vLLM (8TP×2PP):</span><br><span class="line">  Request throughput: 4.26 req/s</span><br><span class="line">  Output token throughput: 801.26 tok/s</span><br><span class="line">  Mean TTFT: 31789 ms</span><br><span class="line">  Mean TPOT: 770.73 ms</span><br><span class="line"></span><br><span class="line">SGLang (TP=16, 不支持 PP):</span><br><span class="line">  Request throughput: 5.24 req/s</span><br><span class="line">  Output token throughput: 1032.43 tok/s</span><br><span class="line">  Mean TTFT: 39722 ms</span><br><span class="line">  Mean TPOT: 1529.43 ms</span><br></pre></td></tr></table></figure>
+<p>SGLang 的输出吞吐更高，主要因为支持了 MTP（Multi-Token Prediction），vLLM 当时还没支持；代价是 TPOT / TTFT 更高。</p>
+<h3 id="9-2-单机-PD-分离（8×L40）">9.2 单机 PD 分离（8×L40）</h3>
+<p>4P4D vs 8TP 对比（V0 调度器；另列 V1 调度器的 8TP 作对照）：</p>
+<table>
+<thead>
+<tr>
+<th>配置</th>
+<th>Request throughput</th>
+<th>Output tok/s</th>
+<th>Mean TTFT</th>
+<th>Mean TPOT</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4P4D</td>
+<td>2.64 req/s</td>
+<td>544 tok/s</td>
+<td>8147 ms</td>
+<td>58 ms</td>
+</tr>
+<tr>
+<td>8TP</td>
+<td>3.59 req/s</td>
+<td>893 tok/s</td>
+<td>5398 ms</td>
+<td>72 ms</td>
+</tr>
+<tr>
+<td>8TP (V1)</td>
+<td>4.15 req/s</td>
+<td>846 tok/s</td>
+<td>2798 ms</td>
+<td>55 ms</td>
+</tr>
+</tbody>
+</table>
+<p><strong>结论</strong>：4P4D 的 TPOT 为 58 ms，低于 8TP 的 72 ms——decode 不再被 prefill 干扰；代价是 TTFT 从 5.4 s 升到 8.1 s，多了一次 KV 传输。V1 调度器下 8TP 的 TTFT / TPOT 也有明显改善（2.8 s / 55 ms）。</p>
+<h2 id="十、经验总结">十、经验总结</h2>
+<h3 id="后端选择速查">后端选择速查</h3>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>H200 推荐后端</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FP8 dense 层</td>
+<td>DeepGEMM（默认）</td>
+</tr>
+<tr>
+<td>FP8 wo_a</td>
+<td>DeepGEMM（无条件）</td>
+</tr>
+<tr>
+<td>MXFP4 MoE, conc=2</td>
+<td>FlashInfer CUTLASS MXFP4（+50%）</td>
+</tr>
+<tr>
+<td>MXFP4 MoE, conc=1 / conc=4</td>
+<td>两者持平；调试用 Marlin</td>
+</tr>
+<tr>
+<td>FP8 MoE</td>
+<td>DeepGEMM</td>
+</tr>
+</tbody>
+</table>
+<h3 id="常见坑">常见坑</h3>
+<ol>
+<li><strong>PCIe 降频</strong>：AWS H200 + AMD Milan → Gen4，吞吐减半。先查 <code>nvidia-smi -q</code> 的 PCIe 链路速度</li>
+<li><strong>HiCache ack theft</strong>：PP 模式下 PP1 偷 PP0 的 ack → 改跨进程同步</li>
+<li><strong>GLM-5 FP8 精度</strong>：MLA 缺 <code>load_kv_scale</code> → 重新编译 sgl-kernel</li>
+<li><strong>MXFP8 不等于 FP8</strong>：H200 有 FP8 Tensor Core（E4M3 / E5M2），但不支持 OCP MXFP8 的块缩放（UE8M0），后者是 Blackwell 才有的</li>
+<li><strong>多轮对话统计偏差</strong>：采集窗口截断会让平均 turn 严重低估（47 vs 3.5），影响 cache 策略决策</li>
+</ol>
+<h3 id="工具链">工具链</h3>
+<ul>
+<li><strong>Perfetto</strong>：trace SGLang/TRT-LLM 的算子时序，定位 overlap 瓶颈</li>
+<li><strong>nvidia-smi</strong>：检查 PCIe 链路、GPU 健康状态</li>
+<li><strong>sglangRouter</strong>：<code>--worker-urls</code> 多实例负载均衡</li>
+<li><strong>benchmark_serving.py</strong>：vLLM/SGLang 通用压测脚本</li>
+</ul>
+<hr>
+<p><em>本文基于 2026 年 3–8 月在 H200 / H20 / AWS H200 与单机 8×L40 上的实操经验整理，涉及 SGLang、vLLM、DeepSeek-V4、GLM-5 等模型和框架。部分数据可能随版本更新而变化。</em></p>
+<blockquote>
+<p><strong>💡 想自己验一遍</strong>：文中的后端对比、PCIe 带宽排查这类实验都不需要长期占卡。<a target="_blank" rel="noopener" href="https://runpod.io?ref=ux221dem">RunPod</a> 按小时出 H200/H100 实例，跑完就停，用<a target="_blank" rel="noopener" href="https://runpod.io?ref=ux221dem">这个链接</a>注册双方都能拿额度。</p>
+</blockquote>
+<p><em>相关文章：</em></p>
+<ul>
+<li><em><a href="/zh-CN/2026/06/01/FlashInfer-MXFP4-MoE-%E6%B7%B1%E5%BA%A6%E5%88%86%E6%9E%90/">FlashInfer MXFP4 MoE 后端深度分析</a></em></li>
+<li><em><a href="/zh-CN/2026/04/29/SGLang-PP-%E4%B8%8E-HiCache-%E6%97%B6%E5%BA%8F%E5%88%86%E6%9E%90/">SGLang PP 与 HiCache 时序分析</a></em></li>
+<li><em><a href="/zh-CN/2026/06/23/DeepSeek-V4-%E7%AE%97%E5%AD%90Overlap%E5%88%86%E6%9E%90/">DeepSeek-V4 中的算子 Overlap 分析</a></em></li>
+<li><em><a href="/zh-CN/2025/04/04/LLM-Inference-Benchmark/">LLM Inference Benchmark</a></em></li>
+</ul>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/vLLM/" rel="tag"># vLLM</a>
+              <a href="/tags/DeepSeek/" rel="tag"># DeepSeek</a>
+              <a href="/tags/SGLang/" rel="tag"># SGLang</a>
+              <a href="/tags/LLM%E6%8E%A8%E7%90%86/" rel="tag"># LLM推理</a>
+              <a href="/tags/MXFP4/" rel="tag"># MXFP4</a>
+              <a href="/tags/HiCache/" rel="tag"># HiCache</a>
+              <a href="/tags/FP8/" rel="tag"># FP8</a>
+              <a href="/tags/H200/" rel="tag"># H200</a>
+              <a href="/tags/%E6%8E%92%E9%9A%9C/" rel="tag"># 排障</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/zh-CN/2026/07/30/DSpark-%E5%8D%8A%E8%87%AA%E5%9B%9E%E5%BD%92-%E7%BD%AE%E4%BF%A1%E5%BA%A6%E8%B0%83%E5%BA%A6-Speculative-Decoding%E5%88%86%E6%9E%90/" rel="prev" title="DSpark：半自回归 + 置信度调度的 Speculative Decoding 深度分析">
+                  <i class="fa fa-angle-left"></i> DSpark：半自回归 + 置信度调度的 Speculative Decoding 深度分析
+                </a>
+            </div>
+            <div class="post-nav-item">
+                <a href="/zh-CN/2026/08/04/DSpark-%E7%9A%84%E5%AE%9E%E7%8E%B0%E5%92%8C%E6%B5%8B%E8%AF%84/" rel="next" title="DSpark 的实现和测评">
+                  DSpark 的实现和测评 <i class="fa fa-angle-right"></i>
+                </a>
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+    <div class="comments giscus-container"></div>
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 2014 – 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">ggaaooppeenngg</span>
+  </div>
+  <div class="powered-by">由 <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a> 强力驱动
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="reading-progress-bar"></div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.umd.js" integrity="sha256-a+H7FYzJv6oU2hfsfDGM2Ohw/cR9v+hPfxHCLdmCrE8=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lozad.js/1.16.0/lozad.min.js" integrity="sha256-mOFREFhqmHeQbXpK2lp4nA3qooVgACfh88fpJftLBbc=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  
+
+
+
+  <script src="/js/third-party/fancybox.js"></script>
+
+
+
+  
+
+
+
+
+  
+
+  <script class="next-config" data-name="enableMath" type="application/json">false</script><link rel="stylesheet" href="//cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+
+
+<script>
+(function () {
+  function mountGiscus() {
+    var box = document.querySelector('.giscus-container');
+    if (!box || box.dataset.mounted) return;
+    box.dataset.mounted = '1';
+    var s = document.createElement('script');
+    s.setAttribute('src', "https://giscus.app/client.js");
+    s.setAttribute('data-repo', "ggaaooppeenngg/ggaaooppeenngg.github.io");
+    s.setAttribute('data-repo-id', "MDEwOlJlcG9zaXRvcnkzMzI0MzY4Mw==");
+    s.setAttribute('data-category', "Q&A");
+    s.setAttribute('data-category-id', "DIC_kwDOAftCI84DEmO7");
+    s.setAttribute('data-mapping', "pathname");
+    s.setAttribute('data-strict', "0");
+    s.setAttribute('data-reactions-enabled', "1");
+    s.setAttribute('data-emit-metadata', "0");
+    s.setAttribute('data-input-position', "top");
+    s.setAttribute('data-theme', "preferred_color_scheme");
+    s.setAttribute('data-lang', "zh-CN");
+    s.setAttribute('data-loading', "lazy");
+    s.setAttribute('crossorigin', "anonymous");
+    s.async = true;
+    box.appendChild(s);
+  }
+  if (document.readyState !== 'loading') mountGiscus();
+  else document.addEventListener('DOMContentLoaded', mountGiscus);
+  document.addEventListener('page:loaded', mountGiscus);
+})();
+</script>
+</body>
+</html>
