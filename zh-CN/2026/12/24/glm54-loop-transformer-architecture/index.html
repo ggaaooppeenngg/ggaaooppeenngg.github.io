@@ -29,10 +29,10 @@
 <meta property="og:description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重开始出现在 ModelScope，23 日正式放出，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头复原结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-24T07:20:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T08:18:54.514Z">
+<meta property="article:modified_time" content="2026-12-24T08:34:36.844Z">
 <meta property="article:author" content="ggaaooppeenngg">
-<meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="DeepSeek">
+<meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="SGLang">
 <meta property="article:tag" content="MoE">
 <meta property="article:tag" content="MLA">
@@ -222,7 +222,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-24 15:20:00 / 修改时间：16:18:54" itemprop="dateCreated datePublished" datetime="2026-12-24T15:20:00+08:00">2026-12-24</time>
+      <time title="创建时间：2026-12-24 15:20:00 / 修改时间：16:34:36" itemprop="dateCreated datePublished" datetime="2026-12-24T15:20:00+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -601,7 +601,92 @@ c100.7 8.3 195.3 44 280 108 55.3 42 101.7 93 139 153l9 14c2.7-4 5.7-8.7 9-14
 <h2 id="6-训练侧：证据强度分三层">6. 训练侧：证据强度分三层</h2>
 <p><strong>第一层：同参数对照，最硬。</strong> 30B 同构模型、参数相同、训练算力只多约 10%，200K 长文本 SFT 后开 thinking 评测：数学、科学推理与长上下文提升最大，GPQA-Diamond、MMLU-Pro 平均输出长度降 10%–14%（AIME25 19.17→30.42，GPQA-Diamond 47.58→56.26，MMLU-Pro 71.65→75.05，IFBench 50.20→53.47）。只证明机制成立，不能当 750B 的分数。</p>
 <p><strong>第二层：厂商口径。</strong> “2T–3T 级”依据是内部 200 场景编程胜率：对 GLM-5.3 51.1% / 25.7% / 23.1%，对 Kimi K3.1 Pro 41.8% / 26.9% / 31.3%，对 DeepSeek-V4.1-Flash 36.6% / 30.2% / 33.2%。内部评测、没有公开跑分表，“2T–3T”是自我对照。</p>
-<p><strong>第三层：第三方指数。</strong> Artificial Analysis v5.1.1 给 37 分、同组 4/18；每任务 86.9k 输出 token（同组中位数 133k）不算啰嗦；单任务成本 6.57 美元、成本维度 18/18；14.8 分钟/任务。此前转引 v5.0.2 的 42 分（GLM-5.3 为 32 分）不能与 v5.1.1 混比。均值不啰嗦与官方承认的“马拉松式思考”不矛盾——重尾在难题上。</p>
+<p><strong>第三层：第三方指数，同快照下可与两个 Flash 直接比。</strong> Artificial Analysis（v5.1.1，Max 档，12-22 快照）给 GLM-5.4 <strong>37.2</strong> 分，同期 DeepSeek V4.1 Flash 1214 是 <strong>37.7</strong>、Kimi K3.2 Flash 是 <strong>42.9</strong>——<strong>GLM-5.4 的指数低于这两个 Flash 级模型</strong>，“2T–3T 级”在第三方指数上看不到。强项分布差异明显：GLM 赢在硬物理 CritPt v2（52.0%）和最低的幻觉率（非幻觉 88.1%），落后在终端与自动化 Agent（Terminal-Bench 4.1 46.5%、AutomationBench 57.6%、TB-Science 24.8%）；DeepSeek 事实准确率最高但幻觉也最高；Kimi 分数最高、也最啰嗦（297k 输出 token/任务）。AA 之外，Epoch 另有 GLM 的 GPQA-Diamond 90.5、FrontierMath T1–3 67.4、OTIS Mock AIME 97.2 等分项，套件不同不混比。</p>
+<table>
+<thead>
+<tr>
+<th>指标（AA，Max 档）</th>
+<th>GLM-5.4</th>
+<th>DeepSeek V4.1 Flash 1214</th>
+<th>Kimi K3.2 Flash</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Intelligence Index</td>
+<td>37.2</td>
+<td>37.7</td>
+<td>42.9</td>
+</tr>
+<tr>
+<td>HLE-Diamond</td>
+<td>36.9%</td>
+<td>33.1%</td>
+<td>39.3%</td>
+</tr>
+<tr>
+<td>CritPt v2 Hard</td>
+<td>52.0%</td>
+<td>42.0%</td>
+<td>35.5%</td>
+</tr>
+<tr>
+<td>Terminal-Bench 4.1</td>
+<td>46.5%</td>
+<td>53.0%</td>
+<td>57.1%</td>
+</tr>
+<tr>
+<td>FrontierCode-AA 2.0</td>
+<td>28.2%</td>
+<td>28.4%</td>
+<td>30.3%</td>
+</tr>
+<tr>
+<td>Terminal-Bench-Science 0.1</td>
+<td>24.8%</td>
+<td>30.5%</td>
+<td>33.3%</td>
+</tr>
+<tr>
+<td>AutomationBench-AA</td>
+<td>57.6%</td>
+<td>75.8%</td>
+<td>75.7%</td>
+</tr>
+<tr>
+<td>GDP.pdf</td>
+<td>42.8%</td>
+<td>38.8%</td>
+<td>49.0%</td>
+</tr>
+<tr>
+<td>事实准确 / 非幻觉</td>
+<td>26.0% / 88.1%</td>
+<td>38.8% / 35.8%</td>
+<td>35.8% / 69.2%</td>
+</tr>
+<tr>
+<td>输出 token / 任务</td>
+<td>86.9k</td>
+<td>235k</td>
+<td>297k</td>
+</tr>
+<tr>
+<td>单任务成本</td>
+<td>6.62 美元</td>
+<td>0.97 美元</td>
+<td>1.64 美元</td>
+</tr>
+<tr>
+<td>输出速度 / 首答</td>
+<td>102 tok/s / 36 s</td>
+<td>240 tok/s / 27 s</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>口径提醒：官方跑分表没有可比口径——GLM-5.4 没发；DeepSeek 与 Kimi 只给 Claude Code harness 下的自报数（Terminal-Bench 4.1 分别为 61.1 与 60.6、GPQA-Diamond 92.2 与 93.2，Kimi 称 33 项里赢 DeepSeek 29 项），换到 AA 的 mini-swe-agent harness 就落到 53.0 与 57.1。AA 指数本身也有版本漂移（v5.0.2 时 GLM-5.4 42、DeepSeek 41），跨版本不可混比；均值口径下 GLM 不算啰嗦（86.9k/任务 vs 中位数 133k），与官方承认的“马拉松式思考”不矛盾——重尾在难题上。</p>
 <h2 id="7-与-DeepSeek-V4-1-Flash-的对照：加深度，还是省带宽">7. 与 DeepSeek-V4.1-Flash 的对照：加深度，还是省带宽</h2>
 <p>两者几乎同期给出相反答案，总参也惊人地接近（754B 对 552B + 196B Engram = 748B）。GLM-5.4 的数字来自 config 与权重，V4.1-Flash 的数字来自其技术报告与本博客已有解析。</p>
 <h3 id="7-1-一张总表">7.1 一张总表</h3>
@@ -848,7 +933,7 @@ c100.7 8.3 195.3 44 280 108 55.3 42 101.7 93 139 153l9 14c2.7-4 5.7-8.7 9-14
 <li>vLLM 博客《GLM-5.4 on vLLM: Day-0 Support for Large Looped Model》，2026-12-23；vLLM Recipes《zai-org/GLM-5.4》；SGLang Cookbook《GLM-5.4》</li>
 <li>kvcached issue #645，2026-11-25</li>
 <li>DeepSeek-AI 技术报告《DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression》，2026-09；本博客《DeepSeek-V4.1-Flash 架构解析》</li>
-<li>GLM-5-Team，arXiv:2602.15763；Artificial Analysis GLM-5.4 模型页（Index v5.1.1，2026-12-24 读取）</li>
+<li>GLM-5-Team，arXiv:2602.15763；Artificial Analysis：GLM-5.4、DeepSeek V4.1 Flash 1214、Kimi K3.2 Flash 模型页（Index v5.1.1，2026-12-22 快照）；Kimi K3.2 Flash 发布文档（<a target="_blank" rel="noopener" href="http://platform.kimi.com">platform.kimi.com</a>）</li>
 </ul>
 
     </div>
@@ -859,8 +944,8 @@ c100.7 8.3 195.3 44 280 108 55.3 42 101.7 93 139 153l9 14c2.7-4 5.7-8.7 9-14
 
     <footer class="post-footer">
           <div class="post-tags">
-              <a href="/tags/vLLM/" rel="tag"># vLLM</a>
               <a href="/tags/DeepSeek/" rel="tag"># DeepSeek</a>
+              <a href="/tags/vLLM/" rel="tag"># vLLM</a>
               <a href="/tags/SGLang/" rel="tag"># SGLang</a>
               <a href="/tags/MoE/" rel="tag"># MoE</a>
               <a href="/tags/MLA/" rel="tag"># MLA</a>
