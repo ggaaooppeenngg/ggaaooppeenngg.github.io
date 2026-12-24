@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222"><meta name="generator" content="Hexo 7.3.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+  <meta name="google-site-verification" content="_85tctgPWrqH2EPVuuD5IT6KE-tW8nH0hTISJDMnShg">
+  <meta name="baidu-site-verification" content="bb16c5b1fd3302c18e0015bef11eea42">
+
+<link rel="stylesheet" href="/css/main.css">
+
+
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha256-dABdfBfUoC8vJUBOwGVdm8L9qlMWaHTIfXt+7GnZCIo=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.css" integrity="sha256-gkQVf8UKZgQ0HyuxL/VnacadJ+D2Kox2TCEBuNQg5+w=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754">
+<meta property="og:type" content="article">
+<meta property="og:title" content="GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本">
+<meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/glm54-loop-transformer-architecture/index.html">
+<meta property="og:site_name" content="ggaaooppeenngg">
+<meta property="og:description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-24T07:20:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T06:23:42.957Z">
+<meta property="article:author" content="ggaaooppeenngg">
+<meta property="article:tag" content="MoE">
+<meta property="article:tag" content="MLA">
+<meta property="article:tag" content="稀疏注意力">
+<meta property="article:tag" content="DSA">
+<meta property="article:tag" content="GLM">
+<meta property="article:tag" content="Loop Transformer">
+<meta property="article:tag" content="架构解析">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/glm54-loop-transformer-architecture/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":true,"permalink":"https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/glm54-loop-transformer-architecture/","path":"zh-CN/2026/12/24/glm54-loop-transformer-architecture/","title":"GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本 | ggaaooppeenngg</title>
+  
+    <script async src="https://www.googletagmanager.com/gtag/js?id=UA-62096626-1"></script>
+  <script class="next-config" data-name="google_analytics" type="application/json">{"tracking_id":"UA-62096626-1","only_pageview":false,"measure_protocol_api_secret":null}</script>
+  <script src="/js/third-party/analytics/google-analytics.js"></script>
+
+  <script src="/js/third-party/analytics/baidu-analytics.js"></script>
+  <script async src="https://hm.baidu.com/hm.js?bb16c5b1fd3302c18e0015bef11eea42"></script>
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">ggaaooppeenngg</p>
+      <i class="logo-line"></i>
+    </a>
+      <p class="site-subtitle" itemprop="description">为什么计算机科学是无限的但生命是有限的</p>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">226</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">120</span></a></li>
+  </ul>
+</nav>
+
+
+
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E4%BA%8B%E5%AE%9E%E5%9F%BA%E7%BA%BF%EF%BC%9A%E8%BF%99%E6%AC%A1%E8%83%BD%E6%8B%BF%E5%88%B0%E4%BB%80%E4%B9%88"><span class="nav-number">2.</span> <span class="nav-text">1. 事实基线：这次能拿到什么</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%85%A8%E6%99%AF%EF%BC%9A78-%E4%B8%AA%E7%89%A9%E7%90%86%E5%B1%82%E6%80%8E%E4%B9%88%E5%B1%95%E5%BC%80%E6%88%90-106-%E4%B8%AA%E5%B1%82%E6%A7%BD%E4%BD%8D"><span class="nav-number">3.</span> <span class="nav-text">2. 全景：78 个物理层怎么展开成 106 个层槽位</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E9%80%90%E7%BB%84%E4%BB%B6%EF%BC%9Aconfig-%E5%AD%97%E6%AE%B5%E4%B8%8E%E6%9D%83%E9%87%8D%E5%BD%A2%E7%8A%B6%E5%AF%B9%E7%85%A7"><span class="nav-number">4.</span> <span class="nav-text">3. 逐组件：config 字段与权重形状对照</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E6%B3%A8%E6%84%8F%E5%8A%9B%EF%BC%9AMLA-%E6%89%BF%E8%BD%BD%EF%BC%8CDSA-%E9%80%89%E8%B7%AF"><span class="nav-number">4.1.</span> <span class="nav-text">3.1 注意力：MLA 承载，DSA 选路</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-Indexer-%E7%9A%84%E6%8E%92%E5%B8%83%EF%BC%9A21-%E4%B8%AA%E7%8B%AC%E7%AB%8B%EF%BC%8C57-%E4%B8%AA%E5%85%B1%E4%BA%AB"><span class="nav-number">4.2.</span> <span class="nav-text">3.2 Indexer 的排布：21 个独立，57 个共享</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-MoE%EF%BC%9A256-%E8%B7%AF%E7%94%B1-1-%E5%85%B1%E4%BA%AB%EF%BC%8C%E5%89%8D%E4%B8%89%E5%B1%82%E7%A8%A0%E5%AF%86"><span class="nav-number">4.3.</span> <span class="nav-text">3.3 MoE：256 路由 + 1 共享，前三层稠密</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E8%A7%86%E8%A7%89%E5%A1%94%EF%BC%9A24-%E5%B1%82-ViT%EF%BC%8C%E4%B8%8D%E9%87%8F%E5%8C%96%EF%BC%8C%E4%B8%8D%E5%BE%AA%E7%8E%AF"><span class="nav-number">4.4.</span> <span class="nav-text">3.4 视觉塔：24 层 ViT，不量化，不循环</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-MTP-%E8%8D%89%E7%A8%BF%E5%B1%82%E4%B8%8E%E5%A4%9A%E5%A5%97%E7%BB%93%E6%9D%9F%E7%AC%A6"><span class="nav-number">4.5.</span> <span class="nav-text">3.5 MTP 草稿层与多套结束符</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%8F%82%E6%95%B0%E9%87%8F%E8%B4%A6%E6%9C%AC"><span class="nav-number">5.</span> <span class="nav-text">4. 参数量账本</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E5%BE%AA%E7%8E%AF%E5%8C%BA%E7%9A%84%E4%B8%89%E9%A1%B9%E6%94%B9%E9%80%A0%EF%BC%8C%E4%BB%A5%E5%8F%8A%E6%9D%83%E9%87%8D%E9%87%8C%E7%9A%84%E8%AF%81%E6%8D%AE"><span class="nav-number">6.</span> <span class="nav-text">5. 循环区的三项改造，以及权重里的证据</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%97%A8%E6%8E%A7%E6%B8%90%E8%BF%9B%E6%9B%B4%E6%96%B0%EF%BC%9A%E4%B8%80%E4%B8%AA-1-6144-%E7%9A%84%E7%BA%BF%E6%80%A7%E5%B1%82"><span class="nav-number">6.1.</span> <span class="nav-text">5.1 门控渐进更新：一个 [1, 6144] 的线性层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E6%B7%B7%E5%90%88-KV-cache%EF%BC%9A%E4%B8%A4%E8%B7%AF-bank%EF%BC%8C%E4%B8%80%E6%AC%A1-softmax"><span class="nav-number">6.2.</span> <span class="nav-text">5.2 混合 KV cache：两路 bank，一次 softmax</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E7%A8%80%E7%96%8F%E7%B4%A2%E5%BC%95%E5%A4%8D%E7%94%A8%EF%BC%9A%E7%AC%AC%E4%BA%8C%E8%BD%AE%E9%9B%B6-indexer-%E5%BC%80%E9%94%80"><span class="nav-number">6.3.</span> <span class="nav-text">5.3 稀疏索引复用：第二轮零 indexer 开销</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E8%B4%A6%E6%9C%AC%E4%BA%8C%EF%BC%9A%E6%98%BE%E5%AD%98%E4%B8%8E%E5%90%9E%E5%90%90"><span class="nav-number">7.</span> <span class="nav-text">6. 账本二：显存与吞吐</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%9D%83%E9%87%8D%E4%B8%8E%E6%9C%80%E4%BD%8E%E7%A1%AC%E4%BB%B6"><span class="nav-number">7.1.</span> <span class="nav-text">6.1 权重与最低硬件</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-1M-%E4%B8%8A%E4%B8%8B%E6%96%87%E7%9A%84%E6%98%BE%E5%AD%98%E4%B8%BB%E9%A1%B9%E6%98%AF%E7%B4%A2%E5%BC%95%E7%BC%93%E5%AD%98"><span class="nav-number">7.2.</span> <span class="nav-text">6.2 1M 上下文的显存主项是索引缓存</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%90%9E%E5%90%90%E4%B8%8E%E5%BB%B6%E8%BF%9F"><span class="nav-number">7.3.</span> <span class="nav-text">6.3 吞吐与延迟</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E8%AE%AD%E7%BB%83%E4%BE%A7%EF%BC%9A%E8%AF%81%E6%8D%AE%E5%BC%BA%E5%BA%A6%E5%88%86%E4%B8%89%E5%B1%82"><span class="nav-number">8.</span> <span class="nav-text">7. 训练侧：证据强度分三层</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E8%AF%84%E4%BC%B0%EF%BC%9A%E4%B8%89%E4%BB%B6%E5%81%9A%E5%AF%B9%E7%9A%84%E4%BA%8B%EF%BC%8C%E4%B8%89%E4%B8%AA%E4%BB%A3%E4%BB%B7%EF%BC%8C%E4%B8%89%E4%B8%AA%E6%9C%AA%E8%A7%A3"><span class="nav-number">9.</span> <span class="nav-text">8. 评估：三件做对的事，三个代价，三个未解</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E7%BB%99%E4%B8%8D%E5%90%8C%E8%AF%BB%E8%80%85%E7%9A%84%E8%90%BD%E7%82%B9"><span class="nav-number">10.</span> <span class="nav-text">9. 给不同读者的落点</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+  <p class="site-author-name" itemprop="name">ggaaooppeenngg</p>
+  <div class="site-description" itemprop="description">为什么计算机科学是无限的但生命是有限的</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">120</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">23</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">226</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="links-of-author animated">
+      <span class="links-of-author-item">
+        <a href="https://github.com/ggaaooppeenngg" title="GitHub → https:&#x2F;&#x2F;github.com&#x2F;ggaaooppeenngg" rel="noopener me" target="_blank"><i class="github fa-fw"></i>GitHub</a>
+      </span>
+      <span class="links-of-author-item">
+        <a href="mailto:peng.gao.dut@gmail.com" title="E-Mail → mailto:peng.gao.dut@gmail.com" rel="noopener me" target="_blank"><i class="envelope fa-fw"></i>E-Mail</a>
+      </span>
+  </div>
+
+        </div>
+      </div>
+        <div class="back-to-top animated" role="button" aria-label="返回顶部">
+          <i class="fa fa-arrow-up"></i>
+          <span>0%</span>
+        </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/glm54-loop-transformer-architecture/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="ggaaooppeenngg">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="ggaaooppeenngg">
+      <meta itemprop="description" content="为什么计算机科学是无限的但生命是有限的">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本 | ggaaooppeenngg">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+      
+
+      <time title="创建时间：2026-12-24 15:20:00 / 修改时间：14:23:42" itemprop="dateCreated datePublished" datetime="2026-12-24T15:20:00+08:00">2026-12-24</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%8A%80%E6%9C%AF/" itemprop="url" rel="index"><span itemprop="name">技术</span></a>
+        </span>
+    </span>
+
+  
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><p>GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754B 总参，每 token 物理激活约 40B，循环折算后约 55B。三项循环改造里，有两个配置外的零件能在权重名里找到对应张量：一对逐 token 标量门控，和一个 128-token 的滑窗 KV bank。</p>
+<p>账本部分有三条反直觉的结论：循环的边际显存只有约 2 MiB/序列，几乎为零；1M 上下文下真正的大头是 DSA 的 top-k 索引缓存，168 KiB/token，占每 token 显存的 79%，而不是 KV 本身；单位任务成本是它最明显的短板，Artificial Analysis 的成本维度排在同组 18/18。最后给出评估：值得抄的四项工程决定，和三个尚未回答的问题。</p>
+<span id="more"></span>
+<style>
+.post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
+.post-body .table-container { overflow-x: auto; position: relative; max-width: 100%; }
+.post-body iframe { border: none; display: block; }
+</style>
+<h2 id="先说结论">先说结论</h2>
+<ul>
+<li><strong>结构</strong>：78 个物理层 = 26 层 prelude + 28 层 loop + 24 层 coda。中间 28 层权重共享跑两轮，有效深度 106，比 78 层加深 35.9%。配置里就是四个整数：<code>loop_prelude_layers=26</code>、<code>loop_layers=28</code>、<code>loop_coda_layers=24</code>、<code>loop_cycles=2</code>，没有第三套隐藏权重。</li>
+<li><strong>规模</strong>：754B 总参，MoE 占 97.8%。每 token 物理激活 40.3B，与 Artificial Analysis 标注的 40B 吻合；循环折算后约 55B。权重是 MXFP8，726.7 GiB，282 个分片，118 980 个张量。</li>
+<li><strong>循环要对价</strong>：每 token 的乘加量从约 40B 参数份涨到约 55B 参数份，+36%。这是所有 token 都要付的固定成本，不是按需分配的 test-time compute。</li>
+<li><strong>显存增量被压到接近零</strong>：第二轮只新增 28 层 × 128 token 的滑窗 KV，约 2 MiB/序列；索引不重算。朴素实现要在 1M 上下文下多存 43.9 GiB，两者差约 2.3 万倍。</li>
+<li><strong>1M 上下文的成本主项是索引缓存，不是 KV</strong>：21 个 indexer 层 × 2048 索引 × 4 字节 = 168 KiB/token，是 KV latent 的 3.8 倍。用 SGLang 公布的 4×GB300 单 tray 1.09M 槽位反推得 220 KiB/token，与估算的 212 KiB/token 差 4%。</li>
+<li><strong>一处命名不一致</strong>：config 的 <code>modules_to_not_convert</code> 写的是 <code>loop_damp_gates.0/.1</code>，权重里叫 <code>loop_region_gate_1_0</code> / <code>loop_region_gate_1_1</code>。写加载器或做算子替换时按权重名匹配，别按 config 字段硬编码。</li>
+<li><strong>评估</strong>：工程上是 looped LM 这条线最可部署的一次；能力上目前只有厂商口径和一个第三方指数（AA 37 分，同组第 4/18），成本维度排 18/18。它买了深度，没买便宜。</li>
+</ul>
+<h2 id="1-事实基线：这次能拿到什么">1. 事实基线：这次能拿到什么</h2>
+<p>先划清口径。本文所有结构数字来自仓库里的 <code>config.json</code>（56 KB 原始 JSON）、<code>model.safetensors.index.json</code>（118 980 个张量名到分片号的映射）和第一个分片的 safetensors 头；官方博客、部署配方、第三方评测只用来对照，不当作结构证据。</p>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>数值</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>发布 / API 上线</td>
+<td>2026-11-23 / 2026-12-02</td>
+<td>官方博客、开放平台发布记录</td>
+</tr>
+<tr>
+<td>权重上传</td>
+<td>2026-12-22 22:30 CST，LICENSE 于 12-24 更新</td>
+<td>仓库提交时间戳</td>
+</tr>
+<tr>
+<td>文件构成</td>
+<td>282 个 safetensors + 索引 + tokenizer 等，共 293 条</td>
+<td><code>repo/files</code> 接口</td>
+</tr>
+<tr>
+<td>权重体积</td>
+<td>726.7 GiB（780.2 GB）</td>
+<td>分片大小求和</td>
+</tr>
+<tr>
+<td>权重量化</td>
+<td>MXFP8：E4M3 + UE8M0 scale，block 1×32</td>
+<td><code>quantization_config</code></td>
+</tr>
+<tr>
+<td>总参 / 激活</td>
+<td>754B / 约 40B</td>
+<td>AA、vLLM 配方；本文逐项加总 753.7B / 40.3B</td>
+</tr>
+<tr>
+<td>上下文 / 最大输出</td>
+<td>1 048 576 / 128K</td>
+<td><code>max_position_embeddings</code>、官方文档</td>
+</tr>
+<tr>
+<td>词表 / 输出头</td>
+<td>154 880，不共享</td>
+<td><code>vocab_size</code>、<code>tie_word_embeddings=false</code></td>
+</tr>
+<tr>
+<td>架构类 / 框架版本</td>
+<td><code>GlmLoopForConditionalGeneration</code>，<code>model_type=glm_loop</code>，transformers 5.28.0</td>
+<td><code>config.json</code></td>
+</tr>
+</tbody>
+</table>
+<p>三条命令可以自己复现，不需要下载 700 多 GiB：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">BASE=<span class="string">&quot;https://www.modelscope.ai/api/v1/models/zai-org/GLM-5.4/repo?FilePath=&quot;</span></span><br><span class="line">curl -sL <span class="string">&quot;<span class="variable">$&#123;BASE&#125;</span>config.json&quot;</span>                      <span class="comment"># 56 KB 结构配置</span></span><br><span class="line">curl -sL <span class="string">&quot;<span class="variable">$&#123;BASE&#125;</span>model.safetensors.index.json&quot;</span>     <span class="comment"># 13 MB 张量名 → 分片</span></span><br><span class="line">curl -sL <span class="string">&quot;https://www.modelscope.ai/api/v1/models/zai-org/GLM-5.4/repo/files?Revision=master&amp;Recursive=true&quot;</span></span><br></pre></td></tr></table></figure>
+<p>想看某个张量的真实形状，按 HTTP Range 只取分片头的几 KB 就够：</p>
+<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> json, struct, urllib.request</span><br><span class="line">url = BASE + <span class="string">&quot;model-00001-of-00282.safetensors&quot;</span></span><br><span class="line">rng = <span class="keyword">lambda</span> a, b: urllib.request.urlopen(</span><br><span class="line">    urllib.request.Request(url, headers=&#123;<span class="string">&quot;Range&quot;</span>: <span class="string">f&quot;bytes=<span class="subst">&#123;a&#125;</span>-<span class="subst">&#123;b&#125;</span>&quot;</span>&#125;)).read()</span><br><span class="line">n = struct.unpack(<span class="string">&quot;&lt;Q&quot;</span>, rng(<span class="number">0</span>, <span class="number">7</span>))[<span class="number">0</span>]</span><br><span class="line">hdr = json.loads(rng(<span class="number">8</span>, <span class="number">7</span> + n))</span><br><span class="line"><span class="built_in">print</span>(hdr[<span class="string">&quot;loop_region_gate_1_0.weight&quot;</span>])   <span class="comment"># BF16, [1, 6144]</span></span><br></pre></td></tr></table></figure>
+<h2 id="2-全景：78-个物理层怎么展开成-106-个层槽位">2. 全景：78 个物理层怎么展开成 106 个层槽位</h2>
+<p>Loop Transformer 的定义只有一句话：一组权重共享的层在一次前向里被执行多轮，每一轮以上一轮的隐状态为输入。放到 GLM-5.4 上就是下面这张图。</p>
+<iframe src="fig1-loop-architecture.html" width="100%" height="560" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：GLM-5.4 的 78 个物理层如何展开成 106 个有效层槽位"></iframe>
+<p>物理层按 1 起始编号：L1–L26 是 prelude，L27–L54 是循环区，L55–L78 是 coda。config 里的层数组是 0 起始，所以 <code>indexer_types[i]</code> 对应 L(i+1)。有效层槽位</p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>D</mi><mtext>eff</mtext></msub><mo>=</mo><msub><mi>L</mi><mtext>prelude</mtext></msub><mo>+</mo><msub><mi>N</mi><mtext>cycles</mtext></msub><mo>×</mo><msub><mi>L</mi><mtext>loop</mtext></msub><mo>+</mo><msub><mi>L</mi><mtext>coda</mtext></msub><mo>=</mo><mn>26</mn><mo>+</mo><mn>2</mn><mo>×</mo><mn>28</mn><mo>+</mo><mn>24</mn><mo>=</mo><mn>106</mn></mrow><annotation encoding="application/x-tex">D_{\text{eff}} = L_{\text{prelude}} + N_{\text{cycles}} \times L_{\text{loop}} + L_{\text{coda}} = 26 + 2 \times 28 + 24 = 106
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0278em;">D</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0278em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">eff</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">prelude</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.109em;">N</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">cycles</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">loop</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">coda</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">26</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">2</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">28</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">24</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">106</span></span></span></span></span></p>
+<p>物理层数没变，参数没变，每个 token 多走了 28 层。这一点决定了后面所有的账：<strong>收益和代价都来自“同一份权重被多算一次”</strong>，而不是“模型变大”。</p>
+<p>与基座的关系要说清楚。GLM-5 基座本身就是 78 层、256 路由专家、DSA 稀疏注意力的结构（技术报告 arXiv 2602.15763，2026 年 2 月）。5.4 没有改层数，也没有推翻注意力与 MoE，只是把中间 28 层标记成循环区并继续训练。官方明确说没有从头预训练循环模型，原因是等算力下权重共享的循环模型打不过非共享模型；把已训好的基座改造成循环结构，用较小的算力增量换取深度，是这条路线的核心取舍。GLM-5.3 到 5.4 不是同基座上的后训练迭代，而是第一次动了结构。</p>
+<p>顺带排除两个误读：5.4 没有沿用 5.3-Flash 的“线性注意力 + 稀疏注意力”混合，78 层 <code>layer_types</code> 全是 <code>indexed_attention</code>；它也不是“层数从 78 加到 106”，权重索引里只有 L1–L78 加一个 MTP 块（第 79 个），没有 106 套层参数。</p>
+<h2 id="3-逐组件：config-字段与权重形状对照">3. 逐组件：config 字段与权重形状对照</h2>
+<h3 id="3-1-注意力：MLA-承载，DSA-选路">3.1 注意力：MLA 承载，DSA 选路</h3>
+<p>78 层主干全部是 MLA，区别只在有没有自己的 indexer。</p>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>值</th>
+<th>权重侧对应形状</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>num_attention_heads</code></td>
+<td>64</td>
+<td><code>o_proj</code> [6144, 16384]</td>
+</tr>
+<tr>
+<td><code>qk_head_dim</code> / <code>qk_nope_head_dim</code> / <code>qk_rope_head_dim</code></td>
+<td>256 = 192 + 64</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>v_head_dim</code></td>
+<td>256</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>q_lora_rank</code> / <code>kv_lora_rank</code></td>
+<td>2048 / 512</td>
+<td><code>q_a_proj</code> [2048, 6144]、<code>q_b_proj</code> [16384, 2048]、<code>kv_a_proj_with_mqa</code> [576, 6144]、<code>kv_b_proj</code> [28672, 512]</td>
+</tr>
+<tr>
+<td><code>rope_theta</code> / <code>partial_rotary_factor</code></td>
+<td>8 000 000 / 1.0</td>
+<td>全部 64 维 rope 分量参与旋转</td>
+</tr>
+<tr>
+<td><code>mrope_section</code></td>
+<td>[8, 12, 12]</td>
+<td>64 维 rope 的 32 对频率按 t / h / w 三段切分</td>
+</tr>
+<tr>
+<td><code>index_topk</code> / <code>index_n_heads</code> / <code>index_head_dim</code></td>
+<td>2048 / 32 / 128</td>
+<td><code>wk</code> [128, 6144]、<code>wq_b</code> [4096, 2048]、<code>weights_proj</code> [32, 6144]</td>
+</tr>
+</tbody>
+</table>
+<p>单层 MLA 参数 165.0M，其中 <code>o_proj</code> 一项占 100.7M，六成以上；<code>kv_b_proj</code> 14.7M。76 层注意力合计 13.04B，只占总量 1.7%。MLA 的作用是把 KV 压成 576 维的 latent（512 的 <code>kv_lora_rank</code> 加 64 维 rope key），这决定了后面 KV 账本的基数。</p>
+<p><code>mrope_section</code> 是 3 段而不是文本模型的 1 段，说明位置编码按时间 / 高 / 宽切分，直接服务于图像与视频帧输入；视觉 token 与文本 token 在同一套旋转位置编码下混排。<code>rope_theta</code> 取到 8e6，是为 1M 上下文做频域外推的常见配置。</p>
+<h3 id="3-2-Indexer-的排布：21-个独立，57-个共享">3.2 Indexer 的排布：21 个独立，57 个共享</h3>
+<p><code>indexer_types</code> 是一个长度 78 的数组，<code>full</code> 表示该层有自己的 indexer，<code>shared</code> 表示复用最近一个 <code>full</code> 层选出的 top-k 集合。实测分布：</p>
+<ul>
+<li><code>full</code> 层共 21 个，0 起始下标为 0、1、2、6、10、14、…、74。换算成 1 起始就是 L1、L2、L3、L7、L11、…、L75。</li>
+<li>前 3 层各自独立；从 L7 起变成每 4 层一个 indexer，中间 3 层共享。</li>
+<li>按层区划分：prelude 8 个（L1/2/3、7、11、15、19、23），循环区 7 个（L27、31、35、39、43、47、51），coda 6 个（L55、59、63、67、71、75）。</li>
+<li>第 79 块，也就是 MTP 草稿层，另带一个 indexer，所以权重索引里有 indexer 张量的层是 22 个。</li>
+</ul>
+<p>每个 indexer 9.37M 参数，22 个合计 0.21B，可以忽略。但它的存在方式决定了两个成本：每层一次 top-2048 检索的算力，以及要为每个 query token 保存的索引集合。前者靠“每 4 层一个”和“第二轮复用”削减，后者是 1M 上下文下显存的主项，第 6 节细算。</p>
+<p>attention bias 全关（<code>attention_bias=false</code>），但 indexer 的 <code>k_norm</code> 带 bias；MoE 路由的 <code>e_score_correction_bias</code> 也保留，这两个小偏差项在量化时都被排除在 MXFP8 之外。</p>
+<h3 id="3-3-MoE：256-路由-1-共享，前三层稠密">3.3 MoE：256 路由 + 1 共享，前三层稠密</h3>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>first_k_dense_replace</code></td>
+<td>3，L1–L3 是 dense FFN，<code>intermediate_size=12288</code></td>
+</tr>
+<tr>
+<td><code>n_routed_experts</code> / <code>num_experts_per_tok</code></td>
+<td>256 / 8</td>
+</tr>
+<tr>
+<td><code>n_shared_experts</code></td>
+<td>1，<code>moe_intermediate_size=2048</code></td>
+</tr>
+<tr>
+<td><code>scoring_func</code> / <code>topk_method</code></td>
+<td>sigmoid / <code>noaux_tc</code>，带 <code>e_score_correction_bias</code></td>
+</tr>
+<tr>
+<td><code>n_group</code> / <code>topk_group</code></td>
+<td>1 / 1，不做分组约束</td>
+</tr>
+<tr>
+<td><code>routed_scaling_factor</code> / <code>norm_topk_prob</code></td>
+<td>2.5 / true</td>
+</tr>
+<tr>
+<td><code>moe_router_dtype</code></td>
+<td>float32</td>
+</tr>
+</tbody>
+</table>
+<p>单层 MoE 的静态参数是 256 × 3 × 6144 × 2048 = 9.66B，加 1 个共享专家 37.7M 和路由 1.6M，共 9.703B。75 个稀疏主干层加 MTP 层共 76 层，合计 737.4B，占全部参数的 97.8%。每个专家 37.75M，8 路由 + 1 共享每 token 激活 341.3M，路由稀疏度约 3.4%。</p>
+<p>这组超参与 GLM-5 基座同构：256 选 8、专家中间维 2048、共享 1 个。换句话说，循环改造没有顺手改 MoE 的形状，这也是“继续训练改造”路线能成立的前提——基座的路由分布与专家权重全部沿用。</p>
+<h3 id="3-4-视觉塔：24-层-ViT，不量化，不循环">3.4 视觉塔：24 层 ViT，不量化，不循环</h3>
+<table>
+<thead>
+<tr>
+<th>字段</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>depth</code> / <code>hidden_size</code> / <code>num_heads</code></td>
+<td>24 / 1024 / 16（头维 64）</td>
+</tr>
+<tr>
+<td><code>intermediate_size</code></td>
+<td>4096，SwiGLU，带 bias</td>
+</tr>
+<tr>
+<td><code>patch_size</code> / <code>image_size</code></td>
+<td>14 / 448 → 每图 32×32 = 1024 个 patch</td>
+</tr>
+<tr>
+<td><code>temporal_patch_size</code> / <code>spatial_merge_size</code></td>
+<td>2 / 2，视频帧成对处理，2×2 合并后为 256 个视觉 token</td>
+</tr>
+<tr>
+<td><code>out_hidden_size</code></td>
+<td>6144，与文本隐维度对齐</td>
+</tr>
+<tr>
+<td><code>projection_intermediate_size</code></td>
+<td>10240，merger 的 MLP 中间维</td>
+</tr>
+</tbody>
+</table>
+<p>视觉塔约 0.45B 参数，权重名在 <code>model.visual.*</code> 下，全部 <strong>不进 MXFP8</strong>，保持 BF16：<code>modules_to_not_convert</code> 把 <code>visual</code> 整棵树列进去了。原因是视觉塔只在前向处理图像时才用，量化收益小、掉点风险大。文本侧对应 <code>image_token_id=154854</code>、起止符 154830/154831，视频侧 154855、154832/154833。</p>
+<p>一个工程细节：SGLang 的 PD 分离配方里 decode 节点可以跳过视觉塔加载，prefill 节点才加载。视觉塔不循环、不量化、只在 prefill 用，这三条让多模态的增量成本集中可控。</p>
+<h3 id="3-5-MTP-草稿层与多套结束符">3.5 MTP 草稿层与多套结束符</h3>
+<p><code>num_nextn_predict_layers=1</code>，第 79 块是一个独立的 MTP 块：<code>eh_proj</code>（隐状态拼接后投影）、<code>enorm</code>、<code>hnorm</code>、一层完整 MoE、一层完整 MLA（含 indexer）、<code>shared_head.norm</code> 和 <code>input_layernorm</code>、<code>post_attention_layernorm</code>。它约 9.95B 参数，占权重文件的一块，但在 <code>num_hidden_layers=78</code> 之外，所以 754B 总参里包含它，而 106 个有效层槽位不包含它。<code>index_share_for_mtp_iteration=true</code> 意味着草稿迭代之间也复用索引。</p>
+<p>部署侧直接把它当 EAGLE 草稿头用：SGLang 传 <code>--speculative-algorithm EAGLE</code> 即可，纯 TP 配方默认 3 步，GB300 的 TP4/TP8 与长上下文配方用 5 步；vLLM 用 <code>--speculative-config '&#123;&quot;method&quot;:&quot;mtp&quot;,&quot;num_speculative_tokens&quot;:3&#125;'</code>。</p>
+<p><code>eos_token_id</code> 是三个值：[154820, 154827, 154829]，<code>pad_token_id</code> 与第一个相同。多个结束符通常对应思考段、正文段、工具调用段各自的可终止位置；对推理框架的实际影响是停词判断要做集合匹配，而不是单值比较。</p>
+<h2 id="4-参数量账本">4. 参数量账本</h2>
+<p>按 config 逐项加总（MTP 计入主干同构的一层，视觉塔按结构估算约 0.45B，MTP 的 eh_proj 投影 0.08B 落在估算误差内）：</p>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>计算式</th>
+<th>参数</th>
+<th>占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MoE FFN × 76</td>
+<td>76 × (256×3×6144×2048 + 3×6144×2048 + 256×6144)</td>
+<td>737.43B</td>
+<td>97.8%</td>
+</tr>
+<tr>
+<td>Dense FFN × 3</td>
+<td>3 × 3 × 6144 × 12288</td>
+<td>0.68B</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>MLA 注意力 × 79</td>
+<td>79 × (6144×2048 + 2048×16384 + 6144×576 + 512×28672 + 16384×6144)</td>
+<td>13.04B</td>
+<td>1.7%</td>
+</tr>
+<tr>
+<td>DSA Indexer × 22</td>
+<td>22 × (6144×128 + 2048×4096 + 6144×32)</td>
+<td>0.21B</td>
+<td>0.0%</td>
+</tr>
+<tr>
+<td>Token embedding</td>
+<td>154 880 × 6144</td>
+<td>0.95B</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>LM head</td>
+<td>154 880 × 6144，不共享</td>
+<td>0.95B</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td>视觉塔 24 层 ViT</td>
+<td>估算</td>
+<td>0.45B</td>
+<td>0.1%</td>
+</tr>
+<tr>
+<td><strong>合计</strong></td>
+<td></td>
+<td><strong>753.7B</strong></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>与外部口径对得上：Artificial Analysis 标 754B，vLLM 配方写 754B（含视觉塔与 MTP 层），SGLang 写约 744B 加 MTP 约 10B。误差在视觉塔和 MTP 的归属，不影响结论：<strong>这是一个 97.8% 由专家 FFN 构成的模型</strong>。</p>
+<p>每 token 的激活量：</p>
+<table>
+<thead>
+<tr>
+<th>激活部件</th>
+<th>参数 / token</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MoE：75 层 × (8 路由 + 1 共享 + 路由)</td>
+<td>25.60B</td>
+</tr>
+<tr>
+<td>MLA 注意力：78 层</td>
+<td>12.87B</td>
+</tr>
+<tr>
+<td>Dense FFN：3 层</td>
+<td>0.68B</td>
+</tr>
+<tr>
+<td>Indexer：21 层</td>
+<td>0.20B</td>
+</tr>
+<tr>
+<td>Embedding 查表 + LM head</td>
+<td>1.90B</td>
+</tr>
+<tr>
+<td><strong>物理合计</strong></td>
+<td><strong>41.2B</strong>（不含查表与输出头 40.3B）</td>
+</tr>
+<tr>
+<td>循环多付：28 层 × 506.3M</td>
+<td>14.2B</td>
+</tr>
+<tr>
+<td><strong>循环折算后</strong></td>
+<td><strong>55.4B</strong></td>
+</tr>
+</tbody>
+</table>
+<p>不含 embedding 与 lm_head 的 40.3B 正好对上 AA 标注的 40B。SGLang 报的是 42B 物理 / 56B 折算，口径略宽，量级一致。一句话：<strong>激活 40B 的模型，每 token 付 55B 的乘加</strong>。按 2×激活参数估，约 109 GFLOP/token，同结构不循环的 78 层版本约 81 GFLOP/token，多 35%。</p>
+<h2 id="5-循环区的三项改造，以及权重里的证据">5. 循环区的三项改造，以及权重里的证据</h2>
+<p>把“中间层跑两遍”做成可训练、可部署，官方做了三件事。前两件有直接的权重与配置证据，第三件由配置 + 官方图 + 部署配方三方一致确认。</p>
+<h3 id="5-1-门控渐进更新：一个-1-6144-的线性层">5.1 门控渐进更新：一个 [1, 6144] 的线性层</h3>
+<p>循环区的写法是残差插值，而不是覆盖：</p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>x</mi><mn>0</mn></msub><mo>=</mo><mtext>Prelude</mtext><mo stretchy="false">(</mo><mi>e</mi><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>h</mi><mi>k</mi></msub><mo>=</mo><mtext>Loop</mtext><mo stretchy="false">(</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>x</mi><mi>k</mi></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>β</mi><mi>k</mi></msub><mo>⊙</mo><mo stretchy="false">(</mo><msub><mi>h</mi><mi>k</mi></msub><mo>−</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="1em"/><mi>k</mi><mo>=</mo><mn>1</mn><mo separator="true">,</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">x_0 = \text{Prelude}(e),\qquad
+h_k = \text{Loop}(x_{k-1}),\qquad
+x_k = x_{k-1} + \beta_k \odot (h_k - x_{k-1}),\quad k=1,2
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">0</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">Prelude</span></span><span class="mopen">(</span><span class="mord mathnormal">e</span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">h</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord text"><span class="mord">Loop</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7917em;vertical-align:-0.2083em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⊙</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">h</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mpunct">,</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8389em;vertical-align:-0.1944em;"></span><span class="mord">1</span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord">2</span></span></span></span></span></p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>β</mi><mi>k</mi></msub><mo>=</mo><mi>σ</mi><mtext> ⁣</mtext><mrow><mo fence="true">(</mo><msub><mi>w</mi><mi>k</mi></msub><mo>⋅</mo><mtext>RMSNorm</mtext><mo stretchy="false">(</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo>+</mo><msub><mi>b</mi><mi>k</mi></msub><mo fence="true">)</mo></mrow><mo separator="true">,</mo><mspace width="2em"/><msub><mi>w</mi><mi>k</mi></msub><mo>∈</mo><msup><mi mathvariant="double-struck">R</mi><mrow><mn>1</mn><mo>×</mo><mn>6144</mn></mrow></msup></mrow><annotation encoding="application/x-tex">\beta_k = \sigma\!\left(w_k \cdot \text{RMSNorm}(x_{k-1}) + b_k\right),\qquad w_k \in \mathbb{R}^{1 \times 6144}
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.0359em;">σ</span><span class="mspace" style="margin-right:-0.1667em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">⋅</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord text"><span class="mord">RMSNorm</span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord"><span class="mord mathnormal">b</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose delimcenter" style="top:0em;">)</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.8641em;"></span><span class="mord"><span class="mord mathbb">R</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8641em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">1</span><span class="mbin mtight">×</span><span class="mord mtight">6144</span></span></span></span></span></span></span></span></span></span></span></span></span></p>
+<p><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">\beta_k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 是每个 token 一个标量，两轮各有一组独立参数。权重要么不存在、要么就是这两个小张量：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">loop_region_gate_1_0.weight   BF16  [1, 6144]</span><br><span class="line">loop_region_gate_1_0.bias     BF16  [1]</span><br><span class="line">loop_region_gate_1_1.weight   BF16  [1, 6144]</span><br><span class="line">loop_region_gate_1_1.bias     BF16  [1]</span><br></pre></td></tr></table></figure>
+<p>共 12 290 个参数，占总量不到二十万分之一，却是整个循环能不能训起来的关键。原因在残差流的尺度：直接把每轮输出写回，多轮之后激活范数逐轮膨胀，coda 收到的是分布漂移过的表示。乘以一个标量门再插值，等于让网络自己决定“这一轮改多少”。</p>
+<p>按官方描述，训练后的门控出现了分工：第一轮门值普遍偏小，主要建立全局上下文状态、稳住尺度；第二轮门放开，把精修结果充分写回。门值还会随 token 的预测难度变化，越难的位置首轮写入越大。这条描述给出了两个可检验的预测，权重公开之后是便宜又有意思的实验：同一层上 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 的均值应显著小于 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\beta_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>；<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 应与该 token 的预测熵或 loss 正相关。</p>
+<p>一个必须点出的坑：config 的 <code>modules_to_not_convert</code> 里列的是 <code>model.language_model.loop_damp_gates.0</code>、<code>.1</code>，而分片里的真实张量名是 <code>loop_region_gate_1_0</code>、<code>loop_region_gate_1_1</code>，并且不在 <code>language_model.*</code> 命名空间下。这两个名字都带 Galore/门控语义，但加载器按权重名匹配，按 config 字段去找会拿到空张量。做量化排除、算子融合或逐层分析时留意。</p>
+<h3 id="5-2-混合-KV-cache：两路-bank，一次-softmax">5.2 混合 KV cache：两路 bank，一次 softmax</h3>
+<p>第二轮不重算整份上下文 KV。做法是两个 bank 并存：</p>
+<ul>
+<li><strong>Bank A</strong>：Pass 1 为每个 query 选出的 top-2048 稀疏 KV，覆盖全上下文，Pass 2 直接读；键值来自第一轮的表示。</li>
+<li><strong>Bank B</strong>：Pass 2 自己在滑窗内新生成的 KV，窗口 <code>loop_swa_window=128</code>；键值来自第二轮更新后的表示。</li>
+</ul>
+<p>两路 KV 在同一位置上允许重叠，注意力用单次 softmax 同时覆盖“稀疏前缀 + 局部窗口”。这样第二轮既能看到第一轮的全局表示，也能看到自己刚更新过的局部表示。</p>
+<p>成本因此变成窗口级而非上下文级：</p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>M</mi><mtext>extra</mtext></msub><mo>=</mo><msub><mi>L</mi><mtext>loop</mtext></msub><mo>×</mo><mi>W</mi><mo>×</mo><msub><mi>d</mi><mtext>kv</mtext></msub><mo>=</mo><mn>28</mn><mo>×</mo><mn>128</mn><mo>×</mo><mn>576</mn><mo>=</mo><mn>2.06</mn><mtext> MB/序列</mtext><mo>≈</mo><mn>1.97</mn><mtext> MiB</mtext></mrow><annotation encoding="application/x-tex">M_{\text{extra}} = L_{\text{loop}} \times W \times d_{\text{kv}} = 28 \times 128 \times 576 = 2.06\ \text{MB/序列} \approx 1.97\ \text{MiB}
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.109em;">M</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">extra</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">loop</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">kv</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">28</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">128</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">576</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">2.06</span><span class="mspace"> </span><span class="mord text"><span class="mord">MB/</span><span class="mord cjk_fallback">序列</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">1.97</span><span class="mspace"> </span><span class="mord text"><span class="mord">MiB</span></span></span></span></span></span></p>
+<p>对比一下朴素实现：第二轮独立保存一份全上下文 KV，1M token、FP8 下是 43.9 GiB，两者差约 22 800 倍。这个设计是 GLM-5.4 能在 1M 上下文下把“多循环一轮”的部署成本压到接近 GLM-5.3 的根本原因。</p>
+<h3 id="5-3-稀疏索引复用：第二轮零-indexer-开销">5.3 稀疏索引复用：第二轮零 indexer 开销</h3>
+<p>Pass 2 的 28 层一概不跑 indexer，直接拿 Pass 1 的 top-k 集合。官方说实验里这与每轮重算几乎等价。从配置看这是全局一致的规则，没有按层或按 token 的分支：<code>indexer_types</code> 描述的是物理层，而循环区 7 个 <code>full</code> 层只在第一轮生效。</p>
+<p>这一条同时省了两笔：indexer 前向算力（每个 indexer 层 9.37M 参数，与主干 506M 相比不大，但检索是逐 token 的），以及索引集合的存储（复用意味着 Pass 2 不需要第二套 2048 索引）。对 1M 上下文来说，后者的意义远大于前者。</p>
+<h2 id="6-账本二：显存与吞吐">6. 账本二：显存与吞吐</h2>
+<h3 id="6-1-权重与最低硬件">6.1 权重与最低硬件</h3>
+<p>726.7 GiB 对应 754B 参数，平均 1.035 字节/参数，正好解释得通：权重主体 E4M3 占 1 字节，每 32 个元素一个 UE8M0 scale 再加 1/32 字节；embedding、lm_head、norm、路由门、indexer 的 norm 与权重投影、门控、整个视觉塔保持 BF16，把均值抬到 1.035。</p>
+<p>部署门槛按官方配方：4×GB300 一个 tray 做 TP4，或 8×B300 做 TP8，或 8×MI350X/MI355X 做 DP8 + EP8；H200 要用 Block-128 FP8 变体，约 705 GiB，单节点 8 卡能装下权重，但 1M 上下文只跑得到 256K–320K。社区还有 NVFP4 版本约 434 GiB，能进单张 4×GB200 tray。软件侧要 transformers ≥ 5.26、vLLM 0.37 的专用镜像、SGLang 的 <code>glm-5.4</code> 镜像，或 TokenSpeed。</p>
+<h3 id="6-2-1M-上下文的显存主项是索引缓存">6.2 1M 上下文的显存主项是索引缓存</h3>
+<p>把每 token 的缓存拆开看（FP8 KV，1M = 1 048 576 token）：</p>
+<table>
+<thead>
+<tr>
+<th>项目</th>
+<th>计算式</th>
+<th>每 token</th>
+<th>1M 合计</th>
+<th>占比</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>KV latent</td>
+<td>78 层 × (512 + 64) × 1 B</td>
+<td>43.9 KiB</td>
+<td>43.9 GiB</td>
+<td>21%</td>
+</tr>
+<tr>
+<td>DSA 索引集合</td>
+<td>21 个 indexer 层 × 2048 × 4 B</td>
+<td>168 KiB</td>
+<td>168 GiB</td>
+<td>79%</td>
+</tr>
+<tr>
+<td>合计</td>
+<td></td>
+<td>211.9 KiB</td>
+<td>211.9 GiB</td>
+<td>100%</td>
+</tr>
+<tr>
+<td>循环额外 SWA</td>
+<td>28 层 × 128 × 576 B</td>
+<td>2.06 MB/序列</td>
+<td>与长度无关</td>
+<td>≈ 0</td>
+</tr>
+</tbody>
+</table>
+<p>索引集合是 1M 上下文下的主项，是 KV latent 的 3.8 倍。这个结论可以用实测反推验证：SGLang 的 4×GB300 单 tray 长上下文配方靠省掉 EAGLE 才塞下 1.09M 个 KV 槽位，<code>--mem-fraction-static 0.89</code>。按 4 × 288 GB × 0.89 扣掉 780.2 GB 权重，剩 245 GB，除以 1.09M 得 220 KiB/token，与上表 212 KiB/token 相差 3.8%，在权重之外还有激活与碎片的量级上完全吻合。</p>
+<p>三点推论：</p>
+<ol>
+<li><strong>循环对 1M 的成本贡献为零</strong>。它没有增加索引条数，KV 只多一个窗口，所以“加一轮几乎不加钱”这句话在 1M 档才真正成立。</li>
+<li><strong>长上下文的并发受限</strong>。单 tray 4 卡 1.09M 槽位，大约只够一个满长请求；要并发就得走多机 PD 或分层缓存。</li>
+<li><strong>索引缓存是独立的优化空间</strong>。把 2048 个下标从 4 字节压到 16 位（512K 以内）、或提高共享粒度、或走两级存储，都能直接换 1M 的吞吐，而且与循环正交。21/78 的 indexer 密度本身就是设计者手里的成本旋钮。</li>
+</ol>
+<h3 id="6-3-吞吐与延迟">6.3 吞吐与延迟</h3>
+<p>官方给的速度是非高峰 200 token/s、高峰 70–80 token/s，对多轮循环来说不低，靠的是结构-基础设施协同：按距离拆分的 KV cache、稀疏索引复用、核心算子融合（减少循环放大的中间读写）。第三方实测 AA 给的输出速度是 98 token/s，首个答案 token 的等待 43.94 秒。长上下文 prefill 的代价更直观：991K 输入的三针召回，4×GB300 单 tray TP4 + PCP4 的 TTFT 约 60 秒，TP8 + PCP8 约 47–49 秒。</p>
+<h2 id="7-训练侧：证据强度分三层">7. 训练侧：证据强度分三层</h2>
+<p><strong>第一层：同参数对照，最硬。</strong> 在与 750B 基座架构完全相同的 30B 模型上，参数相同、总训练算力只多约 10%，200K 长文本 SFT 后开 thinking 评测，Loop 版本在数学、科学推理、长上下文上提升最明显；GPQA-Diamond、MMLU-Pro 上平均输出长度还降了 10% 到 14%。这个实验只证明机制成立，不能当 750B 的分数。</p>
+<p><strong>第二层：厂商口径，方向可信、幅度不可核。</strong> 官方称智能水平达到 2T–3T 级，依据是内部 200 场景编程评测的胜率表：对 GLM-5.3 为 51.1% / 25.7% / 23.1%，对 Kimi K3.1 Pro 为 41.8% / 26.9% / 31.3%，对 DeepSeek-V4.1-Flash 为 36.6% / 30.2% / 33.2%。内部评测、自建对手，参考价值有限；“2T–3T 级”是厂商自我对照，没有公开基准表支撑。</p>
+<p><strong>第三层：第三方指数，口径单一。</strong> Artificial Analysis 当前版本 v5.1.1 给 GLM-5.4 Max 档 37 分，同组第 4/18；每个任务用 86.9k 输出 token（同组中位数 133k），并不算啰嗦；单任务成本 6.57 美元，成本维度排 18/18；单任务耗时 14.8 分钟。此前有站点转引 v5.0.2 的 42 分（GLM-5.3 为 32 分），两个版本不能混着比。注意 AA 的输出长度统计与官方承认的“马拉松式思考”不矛盾：均值在中位数附近，重尾在难题上。</p>
+<h2 id="8-评估：三件做对的事，三个代价，三个未解">8. 评估：三件做对的事，三个代价，三个未解</h2>
+<p><strong>做对的三件事</strong></p>
+<ol>
+<li><strong>改造成本而非重新训练</strong>。基座 750B 的记忆、路由、注意力全部继承，只加循环区、只多约 10% 训练算力。对已有大基座的团队，这条路线比“从头训一个循环模型”现实得多；它也解释了为什么 5.4 能在 11 月发布、12 月落权重。</li>
+<li><strong>把循环的边际成本压到可忽略</strong>。额外 KV 一个窗口、索引零开销、算子融合，三件事叠加才换来“非高峰 200 token/s”和“和 5.3 同价”。多轮循环的模型不少见，能在 750B 上做到不破坏 1M 上下文成本模型的很少。</li>
+<li><strong>用门控做架构迁移的适配层</strong>。门控不提升表达能力，它解决的是“已经训好的中间层突然要跑两遍，尺度会炸”的工程问题。这是把旧模型循环化最容易被忽略、也最可能翻车的一环。</li>
+</ol>
+<p><strong>三个代价</strong></p>
+<ol>
+<li><strong>+36% 的固定算力，不可按需分配</strong>。<code>loop_cycles</code> 是常量 2，简单 token 也走两遍。官方把自适应循环列为未来工作。与“按难度多采样几次”的 test-time compute 不同，这里是每 token 预付费，因此它必然比同规模非循环模型贵；AA 的成本排名 18/18 就是账单。</li>
+<li><strong>部署门槛与长上下文并发</strong>。780 GB 的 MXFP8 权重把起点抬到 4 张 Blackwell 或 8 张 MI350X；1M 槽位单 tray 只有一个满长请求的余量。对绝大多数团队，它是 API 模型，不是能自托管的东西。</li>
+<li><strong>输出长度的重尾</strong>。官方自己承认会陷入过长的“马拉松式思考”。按输出计费的场景需要 <code>max_tokens</code> 与 <code>reasoning_effort</code> 兜底；Coding Plan 的周额度也受此影响。</li>
+</ol>
+<p><strong>三个未解</strong></p>
+<ol>
+<li><strong>循环次数与规模的双向 scaling</strong>。官方说在同时放大 loop 深度与模型大小，并研究回报如何变化。30B 上 +10% 算力的收益不能直接外推到 3 轮、4 轮或更大基座；如果回报递减，这条路线很快会撞墙。</li>
+<li><strong>按 token 的自适应循环</strong>。目前 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>β</mi></mrow><annotation encoding="application/x-tex">\beta</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0528em;">β</span></span></span></span> 只控制写入比例，不控制是否多跑一轮。若能让难 token 多循环、易 token 少循环，成本结构会变，但这需要在前向里引入路由，工程复杂度是另一个量级。</li>
+<li><strong>索引缓存能不能压下来</strong>。168 KiB/token 是 1M 的主项，与循环无关，却是 1M 能不能便宜的关键。位宽、共享粒度、分层存储都是现成方向，公开权重后可以实测不同共享策略的精度损失。</li>
+</ol>
+<h2 id="9-给不同读者的落点">9. 给不同读者的落点</h2>
+<p><strong>用 API 的</strong>：文本参数与 5.3 一致，改模型名即可；思考强制开启，<code>clear_thinking</code> 默认变成 <code>false</code>；<code>reasoning_effort</code> 在 low / high / max 之间调输出长度；多模态用 <code>image_url</code> 内容块；务必设 <code>max_tokens</code>。</p>
+<p><strong>做推理的</strong>：三个关注点。索引缓存的位宽与共享边界决定 1M 并发；SWA bank 需要单独的池子与页大小（SGLang 用 <code>--swa-full-tokens-ratio</code> 决定其占比）；EAGLE 草稿步数与 KV 槽位在长上下文下二选一。</p>
+<p><strong>做架构的</strong>：可以抄的不是“循环”这个想法，而是让循环不涨成本的四个决定——后训练改造、门控渐进写回、双 bank 只加一个窗口、索引零重算。权重公开后有三个便宜的验证实验：统计两层门控 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub><mi mathvariant="normal">/</mi><msub><mi>β</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1 / \beta_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord">/</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 的分布是否呈“先稳后放”；把循环次数改 1 看各任务掉多少，量化循环的真实贡献；把滑窗从 128 改成 0 或 256，看长上下文退化曲线。</p>
+<hr>
+<p><strong>参考</strong></p>
+<ul>
+<li>智谱技术博客《GLM-5.4: Toward Generalized Coding with Our First Loop Transformer》，2026-11-23，<a target="_blank" rel="noopener" href="http://zhipuai.cn/en/research/164">zhipuai.cn/en/research/164</a></li>
+<li>开放平台文档《GLM-5.4》与《迁移至 GLM-5.4》，<a target="_blank" rel="noopener" href="http://docs.bigmodel.cn">docs.bigmodel.cn</a></li>
+<li>ModelScope 仓库 zai-org/GLM-5.4：config.json、model.safetensors.index.json、分片头、README</li>
+<li>SGLang Cookbook《GLM-5.4》与 vLLM Recipes《zai-org/GLM-5.4》</li>
+<li>GLM-5-Team，《GLM-5: from Vibe Coding to Agentic Engineering》，arXiv:2602.15763</li>
+<li>Artificial Analysis，GLM-5.4 模型页（Intelligence Index v5.1.1，读取于 2026-12-24）</li>
+</ul>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/MoE/" rel="tag"># MoE</a>
+              <a href="/tags/MLA/" rel="tag"># MLA</a>
+              <a href="/tags/%E7%A8%80%E7%96%8F%E6%B3%A8%E6%84%8F%E5%8A%9B/" rel="tag"># 稀疏注意力</a>
+              <a href="/tags/DSA/" rel="tag"># DSA</a>
+              <a href="/tags/GLM/" rel="tag"># GLM</a>
+              <a href="/tags/Loop-Transformer/" rel="tag"># Loop Transformer</a>
+              <a href="/tags/%E6%9E%B6%E6%9E%84%E8%A7%A3%E6%9E%90/" rel="tag"># 架构解析</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/zh-CN/2026/12/24/exl3-lane-rotation/" rel="prev" title="EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡">
+                  <i class="fa fa-angle-left"></i> EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡
+                </a>
+            </div>
+            <div class="post-nav-item">
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+    <div class="comments giscus-container"></div>
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 2014 – 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">ggaaooppeenngg</span>
+  </div>
+  <div class="powered-by">由 <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a> 强力驱动
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="reading-progress-bar"></div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.umd.js" integrity="sha256-a+H7FYzJv6oU2hfsfDGM2Ohw/cR9v+hPfxHCLdmCrE8=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lozad.js/1.16.0/lozad.min.js" integrity="sha256-mOFREFhqmHeQbXpK2lp4nA3qooVgACfh88fpJftLBbc=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  
+
+
+
+  <script src="/js/third-party/fancybox.js"></script>
+
+
+
+  
+
+
+
+
+  
+
+  <script class="next-config" data-name="enableMath" type="application/json">false</script><link rel="stylesheet" href="//cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+
+
+<script>
+(function () {
+  function mountGiscus() {
+    var box = document.querySelector('.giscus-container');
+    if (!box || box.dataset.mounted) return;
+    box.dataset.mounted = '1';
+    var s = document.createElement('script');
+    s.setAttribute('src', "https://giscus.app/client.js");
+    s.setAttribute('data-repo', "ggaaooppeenngg/ggaaooppeenngg.github.io");
+    s.setAttribute('data-repo-id', "MDEwOlJlcG9zaXRvcnkzMzI0MzY4Mw==");
+    s.setAttribute('data-category', "Q&A");
+    s.setAttribute('data-category-id', "DIC_kwDOAftCI84DEmO7");
+    s.setAttribute('data-mapping', "pathname");
+    s.setAttribute('data-strict', "0");
+    s.setAttribute('data-reactions-enabled', "1");
+    s.setAttribute('data-emit-metadata', "0");
+    s.setAttribute('data-input-position', "top");
+    s.setAttribute('data-theme', "preferred_color_scheme");
+    s.setAttribute('data-lang', "zh-CN");
+    s.setAttribute('data-loading', "lazy");
+    s.setAttribute('crossorigin', "anonymous");
+    s.async = true;
+    box.appendChild(s);
+  }
+  if (document.readyState !== 'loading') mountGiscus();
+  else document.addEventListener('DOMContentLoaded', mountGiscus);
+  document.addEventListener('page:loaded', mountGiscus);
+})();
+</script>
+</body>
+</html>

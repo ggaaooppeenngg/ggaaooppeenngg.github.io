@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 1：GLM-5.4 的 78 个物理层如何展开成 106 个有效层槽位</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
+  .wrap{padding:4px 2px}
+  svg{width:100%;height:auto;display:block}
+  .t{font-size:13px;fill:#201c16;font-weight:600}
+  .th{font-size:12px;fill:#201c16;font-weight:600}
+  .s{font-size:10.5px;fill:#6b6259}
+  .m{font-size:11px;fill:#201c16}
+  .lab{font-size:10px;fill:#8b8278}
+  .box{fill:#fffdf8;stroke:#ddd5c8;stroke-width:1.2}
+  .loopbox{fill:none;stroke:#0e6b63;stroke-width:1.3;stroke-dasharray:5 4;opacity:.85}
+  .loopfill{fill:#0e6b63;fill-opacity:.045}
+  .pass1{fill:#ffffff;stroke:#0e6b63;stroke-width:1.4}
+  .pass2{fill:#ffffff;stroke:#b0601a;stroke-width:1.4}
+  .bankA{fill:#0e6b63;fill-opacity:.08;stroke:#0e6b63;stroke-width:1.1}
+  .bankB{fill:#b0601a;fill-opacity:.08;stroke:#b0601a;stroke-width:1.1}
+  .gate{fill:#f4efe4;stroke:#c9bda6;stroke-width:1}
+  .chip{fill:#ffffff;stroke:#ddd5c8;stroke-width:1}
+  .flow{stroke:#8b8278;stroke-width:1.3;fill:none;marker-end:url(#arr)}
+  .flowT{stroke:#0e6b63;stroke-width:1.2;fill:none;marker-end:url(#arrT)}
+  .flowA{stroke:#b0601a;stroke-width:1.2;fill:none;marker-end:url(#arrA)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<svg viewBox="0 0 720 548" role="img" aria-label="GLM-5.4 Loop Transformer 结构示意图">
+  <defs>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0.8 L7.4,4 L0,7.2 z" fill="#8b8278"/>
+    </marker>
+    <marker id="arrT" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0.8 L7.4,4 L0,7.2 z" fill="#0e6b63"/>
+    </marker>
+    <marker id="arrA" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0.8 L7.4,4 L0,7.2 z" fill="#b0601a"/>
+    </marker>
+  </defs>
+
+  <!-- 输入 -->
+  <rect class="box" x="16" y="6" width="336" height="46" rx="6"/>
+  <text class="t" x="30" y="26">文本 token</text>
+  <text class="s" x="30" y="42">词表 154 880 · embedding 154 880 × 6 144</text>
+  <rect class="box" x="368" y="6" width="336" height="46" rx="6"/>
+  <text class="t" x="382" y="26">视觉塔 · 24 层 ViT</text>
+  <text class="s" x="382" y="42">448 / patch 14 · merge 2 · 投影到 6 144</text>
+
+  <!-- 输入到 prelude -->
+  <path class="flow" d="M184,52 L184,68"/>
+  <path class="flow" d="M536,52 L536,62 L360,62 L360,68"/>
+
+  <!-- Prelude -->
+  <rect class="box" x="16" y="70" width="688" height="52" rx="6"/>
+  <text class="t" x="30" y="92">Prelude · L1–L26</text>
+  <text class="s" x="30" y="109">26 层 · 不循环 · 把多模态输入揉成 x₀</text>
+  <text class="lab" x="690" y="99" text-anchor="end">物理层 1–26</text>
+
+  <path class="flow" d="M360,122 L360,140"/>
+
+  <!-- Loop 区 -->
+  <rect class="loopfill" x="16" y="142" width="688" height="208" rx="8"/>
+  <rect class="loopbox" x="16" y="142" width="688" height="208" rx="8"/>
+  <text class="t" x="30" y="162" fill="#0e6b63">Loop Block · L27–L54</text>
+  <text class="s" x="690" y="162" text-anchor="end">同一份 28 层权重 · loop_cycles = 2</text>
+
+  <!-- Pass 1 -->
+  <rect class="pass1" x="30" y="174" width="330" height="54" rx="6"/>
+  <text class="t" x="44" y="196">Pass 1 · 带 indexer</text>
+  <text class="s" x="44" y="213">28 层顺序前向 · 逐个 token 选出 top-k = 2 048</text>
+
+  <!-- Bank A -->
+  <rect class="bankA" x="474" y="174" width="214" height="54" rx="6"/>
+  <text class="th" x="486" y="195" fill="#0e6b63">KV Bank A · 稀疏 top-2048</text>
+  <text class="s" x="486" y="212">全上下文 · Pass 1 写，Pass 2 读</text>
+  <path class="flowT" d="M360,201 L468,201"/>
+
+  <!-- Pass1 -> Pass2 门控 -->
+  <path class="flowA" d="M195,228 L195,254"/>
+  <text class="lab" x="208" y="247">门控写回 x₁ = x₀ + β₁ ⊙ (h₁ − x₀)</text>
+
+  <!-- Pass 2 -->
+  <rect class="pass2" x="30" y="258" width="330" height="54" rx="6"/>
+  <text class="t" x="44" y="280">Pass 2 · 无 indexer</text>
+  <text class="s" x="44" y="297">复用 Pass 1 的 top-k · 同一份权重再走一遍</text>
+
+  <!-- Bank B -->
+  <rect class="bankB" x="474" y="258" width="214" height="54" rx="6"/>
+  <text class="th" x="486" y="279" fill="#b0601a">KV Bank B · 滑窗 128</text>
+  <text class="s" x="486" y="296">仅 28 × 128 × 576 ≈ 2 MiB / 序列</text>
+  <path class="flowA" d="M360,285 L468,285"/>
+
+  <!-- 门控参数说明 -->
+  <rect class="gate" x="474" y="322" width="214" height="24" rx="12"/>
+  <text class="s" x="581" y="338" text-anchor="middle" fill="#201c16">β₁ / β₂：逐 token 标量门控 [1, 6144]</text>
+
+  <text class="lab" x="240" y="332">一次 softmax 同时覆盖 A 与 B</text>
+
+  <!-- Pass2 -> Coda 门控 -->
+  <path class="flowA" d="M195,312 L195,360"/>
+  <text class="lab" x="208" y="352">门控写回 x₂ = x₁ + β₂ ⊙ (h₂ − x₁)</text>
+
+  <!-- Coda -->
+  <rect class="box" x="16" y="364" width="688" height="52" rx="6"/>
+  <text class="t" x="30" y="386">Coda · L55–L78</text>
+  <text class="s" x="30" y="403">24 层 · 不循环 · 收束成最终表示</text>
+  <text class="lab" x="690" y="393" text-anchor="end">物理层 55–78</text>
+
+  <path class="flow" d="M360,416 L360,432"/>
+
+  <!-- 输出 -->
+  <rect class="box" x="16" y="434" width="688" height="40" rx="6"/>
+  <text class="t" x="30" y="459">Final RMSNorm → LM Head</text>
+  <text class="s" x="690" y="459" text-anchor="end">词表 154 880 · 输出头不共享 · MTP 草稿头另计（第 79 块）</text>
+
+  <!-- 总结条 -->
+  <rect class="chip" x="16" y="488" width="220" height="50" rx="6"/>
+  <text class="m" x="126" y="508" text-anchor="middle">78 个物理层 → 106 个有效层槽位</text>
+  <text class="s" x="126" y="525" text-anchor="middle">26 + 2 × 28 + 24，深度 +35.9%</text>
+
+  <rect class="chip" x="250" y="488" width="215" height="50" rx="6"/>
+  <text class="m" x="357" y="508" text-anchor="middle">索引计算开销 +0</text>
+  <text class="s" x="357" y="525" text-anchor="middle">第二轮不跑 indexer，直接复用 top-k</text>
+
+  <rect class="chip" x="479" y="488" width="225" height="50" rx="6"/>
+  <text class="m" x="591" y="508" text-anchor="middle">额外 KV = 一个 128-token 窗口</text>
+  <text class="s" x="591" y="525" text-anchor="middle">朴素实现要多存 43.9 GiB（1M，FP8）</text>
+</svg>
+</div>
+</body>
+</html>
