@@ -29,7 +29,7 @@
 <meta property="og:description" content="投机解码的一步里，每个请求不只送 1 个 token，而是把 1 个 bonus token 和 k 个草稿 token 一起送进模型验证：共 1+k 行 query，每行各自看自己的因果前缀。固定 k 时，这个宽度是配置常量，CPU 提前知道，张量可以排得整整齐齐；一旦让“验哪几行”由设备端决定——草稿越靠后越难被接受，不如把算力留给更可能被接受的槽位——每请求验几行就只有 GPU 知道，CPU">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-21T06:10:00.000Z">
-<meta property="article:modified_time" content="2026-12-21T08:32:31.068Z">
+<meta property="article:modified_time" content="2026-12-24T08:49:48.370Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="DeepGEMM">
@@ -216,9 +216,15 @@
         <i class="far fa-calendar"></i>
       </span>
       <span class="post-meta-item-text">发表于</span>
-      
 
-      <time title="创建时间：2026-12-21 14:10:00 / 修改时间：16:32:31" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
+      <time title="创建时间：2026-12-21 14:10:00" itemprop="dateCreated datePublished" datetime="2026-12-21T14:10:00+08:00">2026-12-21</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar-check"></i>
+      </span>
+      <span class="post-meta-item-text">更新于</span>
+      <time title="修改时间：2026-12-24 16:49:48" itemprop="dateModified" datetime="2026-12-24T16:49:48+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -266,8 +272,8 @@
 <li>主 MLA 注意力只对 <code>topk_indices</code> 指向的位置做注意力。</li>
 </ol>
 <p>KV cache 分页管理：每块 128 个 token，请求的 <code>block_table</code> 把逻辑位置映射到物理块号。</p>
-<p>投机解码（DSpark，k=3）时，一步里每个请求带 1 个 bonus token 与 k 个草稿 token，共 1+k 行 query，各看自己的因果前缀。总行数 <code>T = Σ(1+k)</code>，64 路时是 256 行。</p>
-<p>图 1 点“下一步”逐段看：输入 → 点积 → 归约 → top-2048 → 稀疏注意力。</p>
+<p>投机解码（DSpark，以 k=3 为例）时，一步里每个请求带 1 个 bonus token 与 k 个草稿 token，共 1+k 行 query，各看自己的因果前缀。总行数 <code>T = Σ(1+k)</code>，64 路时是 256 行。</p>
+<p>图 1 点“下一步”逐段看：输入 → 点积 → 加权求和 → top-2048 → 稀疏注意力。</p>
 <iframe src="fig1-indexer-step.html" width="100%" height="440" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：一次 decode 步里 indexer 的四个阶段"></iframe>
 <h3 id="名词速查">名词速查</h3>
 <table>
@@ -470,7 +476,7 @@
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">valid = token &lt; actual_tokens</span><br><span class="line">indices[token] = req <span class="keyword">if</span> valid <span class="keyword">else</span> num_reqs + token - actual_tokens</span><br></pre></td></tr></table></figure>
 <p>行按 <code>query_start_loc</code> 摊平，同一请求的行连续。配对在两处出现，规则相同：<strong>从前往后贪心，相邻两行请求号相同就 2 行一个 atom（前进 2），否则单行（前进 1）</strong>。</p>
 <figure class="highlight cpp"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 元数据内核（建 atom 表）</span></span><br><span class="line"><span class="keyword">while</span> (t &lt; batch_size) &#123;</span><br><span class="line">    varlen_atom_token_start[atom_count] = t;</span><br><span class="line">    is_paired = (t + <span class="number">1</span> &lt; batch_size <span class="keyword">and</span> indices[t] == indices[t + <span class="number">1</span>]);</span><br><span class="line">    varlen_atom_context_len[atom_count] = is_paired ? context_lens[t + <span class="number">1</span>] : context_lens[t];</span><br><span class="line">    t += is_paired ? <span class="number">2</span> : <span class="number">1</span>; ++atom_count;</span><br><span class="line">&#125;</span><br><span class="line"><span class="comment">// 设备端 scheduler</span></span><br><span class="line">is_paired = (q_atom_idx + <span class="number">1</span> &lt; batch_size <span class="keyword">and</span> indices[q_atom_idx] == indices[q_atom_idx + <span class="number">1</span>]);</span><br><span class="line">current_advance = is_paired ? <span class="number">2</span> : <span class="number">1</span>;</span><br><span class="line">ctx_len = is_paired ? context_lens[q_atom_idx + <span class="number">1</span>] : context_lens[q_atom_idx];</span><br></pre></td></tr></table></figure>
-<p>推论：一个有 t 行的请求占 <code>ceil(t/2)</code> 个 atom（3 行 → <code>[0,1]</code>、<code>[2]</code>）；不同请求永不配对；padding 行的 <code>indices</code> 是大于 <code>num_reqs</code> 的虚号，既不配对、context 又为 0，调度器直接跳过；配对的 atom 用较大的 <code>context_lens[i+1]</code> 读 KV 段。</p>
+<p>推论：一个有 t 行的请求占 <code>ceil(t/2)</code> 个 atom（3 行 → <code>[0,1]</code>、<code>[2]</code>）；不同请求永不配对；padding 行的 <code>indices</code> 取 <code>num_reqs + token − actual_tokens</code>（不小于 <code>num_reqs</code>），既不配对、context 又为 0，调度器直接跳过；配对的 atom 用较大的 <code>context_lens[i+1]</code> 读 KV 段。</p>
 <h3 id="4-4-因果：前缀长度加-top-k-行界">4.4 因果：前缀长度加 top-k 行界</h3>
 <p>因果在这里不是二维 mask，而是一个前缀长度。</p>
 <ul>
@@ -498,7 +504,7 @@
 <h3 id="6-1-动机">6.1 动机</h3>
 <p>固定 k 给每个请求都验满 k 个草稿，但草稿越靠后越难被接受（前面的位置必须先全部通过）。k 调大，行数按 k 线性涨（64 路时 k=3 是 256 行，k=7 是 512 行），图、步时、启动与显存都跟着涨。adaptive 的做法是：在总行数预算内按槽位被接受的概率排序，只验最值得验的槽位。</p>
 <iframe src="fig6-adaptive.html" width="100%" height="920" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 6：按存活概率做全局 top-b 选择，结果天然是每请求的前缀"></iframe>
-<p>图 6 用 8 个请求、k=4 的示意数据：格高是 survival，每点一次“下一步”预算 b 加 1，青色格是全局 survival 最高的 b 个槽位。同一请求内 survival 沿位置不增，所以全局 top-b 落到每个请求上必然是一段前缀——不会出现“验了第 3 个草稿却没验第 2 个”。</p>
+<p>图 6 用 8 个请求、k=4 的示意数据：格高是 survival，每点一次“下一步”预算 b 加 1，青色格是全局 survival 最高的 b 个槽位。同一请求内 survival 沿位置不增，所以全局 top-b 落到每个请求上是一段前缀（并列时按位置先后取）——不会出现“验了第 3 个草稿却没验第 2 个”。</p>
 <h3 id="6-2-一次完整的步">6.2 一次完整的步</h3>
 <ol>
 <li><strong>起草与置信度</strong>（<code>v1/worker/gpu/spec_decode/dspark/speculator.py:200-205</code>）：drafter 提议 k 个草稿的同时，置信头 <code>DSparkConfidenceHead</code>（<code>torch.sigmoid(confidence_head(head_hidden, markov_embed))</code>，<code>nvidia/dspark.py:489</code>）给出每个草稿位置的接受概率 <code>c_&#123;r,j&#125;</code>，存入 <code>draft_token_confidence_probs [R, k]</code>。</li>
