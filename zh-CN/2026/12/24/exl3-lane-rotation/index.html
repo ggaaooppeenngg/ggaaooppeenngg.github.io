@@ -21,15 +21,15 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
 
-    <meta name="description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。">
+    <meta name="description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。">
 <meta property="og:type" content="article">
 <meta property="og:title" content="EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡">
 <meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/exl3-lane-rotation/index.html">
 <meta property="og:site_name" content="ggaaooppeenngg">
-<meta property="og:description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。">
+<meta property="og:description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-24T06:30:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T06:15:38.663Z">
+<meta property="article:modified_time" content="2026-12-24T06:44:17.396Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="MoE">
 <meta property="article:tag" content="EXL3">
@@ -100,7 +100,7 @@
 
 
 <nav class="site-nav">
-  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">226</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">120</span></a></li>
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">227</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">120</span></a></li>
   </ul>
 </nav>
 
@@ -149,7 +149,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">226</span>
+        <span class="site-state-item-count">227</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -218,7 +218,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-24 14:30:00 / 修改时间：14:15:38" itemprop="dateCreated datePublished" datetime="2026-12-24T14:30:00+08:00">2026-12-24</time>
+      <time title="创建时间：2026-12-24 14:30:00 / 修改时间：14:44:17" itemprop="dateCreated datePublished" datetime="2026-12-24T14:30:00+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -239,12 +239,11 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p>EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。</p>
+    <div class="post-body" itemprop="articleBody"><p>EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。</p>
 <span id="more"></span>
 <style>
 .post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
 .post-body .table-container { overflow-x: auto; position: relative; max-width: 100%; }
-.post-body iframe { border: none; display: block; }
 </style>
 <h2 id="先说结论">先说结论</h2>
 <ul>
@@ -259,8 +258,6 @@
 <p>切在哪里由 EXL3 的量化格式定。量化时对这 2304 个车道做 Hadamard 旋转，128 个一组一起转。转完的 128 个数相互混合，必须留在同一张卡上，所以切口只能落在组的边界：2304 = 18 组。</p>
 <p>18 组分 4 张卡：5、5、4、4。今天的服务就是这么分的——卡 0、卡 1 每层各拿 5 组（640 道），卡 2、卡 3 各拿 4 组（512 道）。重卡比轻卡多 128 道，多 25%。</p>
 <p>40 层累加：重卡 200 块、25,600 道、35.65 GiB；轻卡 160 块、20,480 道、28.61 GiB。两者差 7 GiB。</p>
-<p>图 1 点“下一步”：18 块怎么分到四个窗口、四张卡怎么拿。</p>
-<iframe src="fig1-split.html" width="100%" height="430" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：2304 个中间车道切成 18 块，4 张卡分到 5 / 5 / 4 / 4"></iframe>
 <h2 id="2-为什么可以换段">2. 为什么可以换段</h2>
 <p>每个车道的贡献是独立算出来的。一个专家的输出等于 2304 个车道贡献的<strong>相加</strong>：既然是求和，把 2304 个车道切成几段、让 4 张卡各算一段、再把 4 份部分和加起来（all-reduce），结果与怎么切无关。今天的服务已经这么切了，只是切得一边重一边轻。</p>
 <p>所以“谁拿哪一段”可以动；不能动的只有切口的位置——必须在 128 的组界上。</p>
@@ -370,8 +367,6 @@
 </tr>
 </tbody>
 </table>
-<p>图 2 点“下一步”：每层怎么交替、40 层总账怎么扯平。</p>
-<iframe src="fig2-rotation.html" width="100%" height="520" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 2：按层奇偶轮转——40 层后四张卡各 180 块"></iframe>
 <h2 id="4-正确性：只是求和顺序变了">4. 正确性：只是求和顺序变了</h2>
 <p>每个车道的贡献独立算出，卡之间换的只是“哪些车道归我算”，最后照样 all-reduce 求和。数学上与今天完全相同。</p>
 <p>唯一变的是四份部分和的组成，浮点加法的舍入顺序跟着变。所以把关靠 GSM8K 与贪心对照，而不是逐位比较。</p>

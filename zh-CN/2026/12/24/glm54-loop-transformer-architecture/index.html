@@ -21,16 +21,19 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
 
-    <meta name="description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754">
+    <meta name="description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重开始出现在 ModelScope，23 日正式放出，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头复原结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位">
 <meta property="og:type" content="article">
 <meta property="og:title" content="GLM-5.4 架构解析：28 层循环两遍，Loop Transformer 的收益与账本">
 <meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/glm54-loop-transformer-architecture/index.html">
 <meta property="og:site_name" content="ggaaooppeenngg">
-<meta property="og:description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754">
+<meta property="og:description" content="GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重开始出现在 ModelScope，23 日正式放出，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头复原结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-24T07:20:00.000Z">
-<meta property="article:modified_time" content="2026-12-24T06:23:42.957Z">
+<meta property="article:modified_time" content="2026-12-24T06:46:20.178Z">
 <meta property="article:author" content="ggaaooppeenngg">
+<meta property="article:tag" content="vLLM">
+<meta property="article:tag" content="DeepSeek">
+<meta property="article:tag" content="SGLang">
 <meta property="article:tag" content="MoE">
 <meta property="article:tag" content="MLA">
 <meta property="article:tag" content="稀疏注意力">
@@ -38,6 +41,7 @@
 <meta property="article:tag" content="GLM">
 <meta property="article:tag" content="Loop Transformer">
 <meta property="article:tag" content="架构解析">
+<meta property="article:tag" content="推理基础设施">
 <meta name="twitter:card" content="summary">
 
 
@@ -100,7 +104,7 @@
 
 
 <nav class="site-nav">
-  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">226</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">120</span></a></li>
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">227</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">120</span></a></li>
   </ul>
 </nav>
 
@@ -125,7 +129,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E4%BA%8B%E5%AE%9E%E5%9F%BA%E7%BA%BF%EF%BC%9A%E8%BF%99%E6%AC%A1%E8%83%BD%E6%8B%BF%E5%88%B0%E4%BB%80%E4%B9%88"><span class="nav-number">2.</span> <span class="nav-text">1. 事实基线：这次能拿到什么</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%85%A8%E6%99%AF%EF%BC%9A78-%E4%B8%AA%E7%89%A9%E7%90%86%E5%B1%82%E6%80%8E%E4%B9%88%E5%B1%95%E5%BC%80%E6%88%90-106-%E4%B8%AA%E5%B1%82%E6%A7%BD%E4%BD%8D"><span class="nav-number">3.</span> <span class="nav-text">2. 全景：78 个物理层怎么展开成 106 个层槽位</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E9%80%90%E7%BB%84%E4%BB%B6%EF%BC%9Aconfig-%E5%AD%97%E6%AE%B5%E4%B8%8E%E6%9D%83%E9%87%8D%E5%BD%A2%E7%8A%B6%E5%AF%B9%E7%85%A7"><span class="nav-number">4.</span> <span class="nav-text">3. 逐组件：config 字段与权重形状对照</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E6%B3%A8%E6%84%8F%E5%8A%9B%EF%BC%9AMLA-%E6%89%BF%E8%BD%BD%EF%BC%8CDSA-%E9%80%89%E8%B7%AF"><span class="nav-number">4.1.</span> <span class="nav-text">3.1 注意力：MLA 承载，DSA 选路</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-Indexer-%E7%9A%84%E6%8E%92%E5%B8%83%EF%BC%9A21-%E4%B8%AA%E7%8B%AC%E7%AB%8B%EF%BC%8C57-%E4%B8%AA%E5%85%B1%E4%BA%AB"><span class="nav-number">4.2.</span> <span class="nav-text">3.2 Indexer 的排布：21 个独立，57 个共享</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-MoE%EF%BC%9A256-%E8%B7%AF%E7%94%B1-1-%E5%85%B1%E4%BA%AB%EF%BC%8C%E5%89%8D%E4%B8%89%E5%B1%82%E7%A8%A0%E5%AF%86"><span class="nav-number">4.3.</span> <span class="nav-text">3.3 MoE：256 路由 + 1 共享，前三层稠密</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E8%A7%86%E8%A7%89%E5%A1%94%EF%BC%9A24-%E5%B1%82-ViT%EF%BC%8C%E4%B8%8D%E9%87%8F%E5%8C%96%EF%BC%8C%E4%B8%8D%E5%BE%AA%E7%8E%AF"><span class="nav-number">4.4.</span> <span class="nav-text">3.4 视觉塔：24 层 ViT，不量化，不循环</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-MTP-%E8%8D%89%E7%A8%BF%E5%B1%82%E4%B8%8E%E5%A4%9A%E5%A5%97%E7%BB%93%E6%9D%9F%E7%AC%A6"><span class="nav-number">4.5.</span> <span class="nav-text">3.5 MTP 草稿层与多套结束符</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%8F%82%E6%95%B0%E9%87%8F%E8%B4%A6%E6%9C%AC"><span class="nav-number">5.</span> <span class="nav-text">4. 参数量账本</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E5%BE%AA%E7%8E%AF%E5%8C%BA%E7%9A%84%E4%B8%89%E9%A1%B9%E6%94%B9%E9%80%A0%EF%BC%8C%E4%BB%A5%E5%8F%8A%E6%9D%83%E9%87%8D%E9%87%8C%E7%9A%84%E8%AF%81%E6%8D%AE"><span class="nav-number">6.</span> <span class="nav-text">5. 循环区的三项改造，以及权重里的证据</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%97%A8%E6%8E%A7%E6%B8%90%E8%BF%9B%E6%9B%B4%E6%96%B0%EF%BC%9A%E4%B8%80%E4%B8%AA-1-6144-%E7%9A%84%E7%BA%BF%E6%80%A7%E5%B1%82"><span class="nav-number">6.1.</span> <span class="nav-text">5.1 门控渐进更新：一个 [1, 6144] 的线性层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E6%B7%B7%E5%90%88-KV-cache%EF%BC%9A%E4%B8%A4%E8%B7%AF-bank%EF%BC%8C%E4%B8%80%E6%AC%A1-softmax"><span class="nav-number">6.2.</span> <span class="nav-text">5.2 混合 KV cache：两路 bank，一次 softmax</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E7%A8%80%E7%96%8F%E7%B4%A2%E5%BC%95%E5%A4%8D%E7%94%A8%EF%BC%9A%E7%AC%AC%E4%BA%8C%E8%BD%AE%E9%9B%B6-indexer-%E5%BC%80%E9%94%80"><span class="nav-number">6.3.</span> <span class="nav-text">5.3 稀疏索引复用：第二轮零 indexer 开销</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E8%B4%A6%E6%9C%AC%E4%BA%8C%EF%BC%9A%E6%98%BE%E5%AD%98%E4%B8%8E%E5%90%9E%E5%90%90"><span class="nav-number">7.</span> <span class="nav-text">6. 账本二：显存与吞吐</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%9D%83%E9%87%8D%E4%B8%8E%E6%9C%80%E4%BD%8E%E7%A1%AC%E4%BB%B6"><span class="nav-number">7.1.</span> <span class="nav-text">6.1 权重与最低硬件</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-1M-%E4%B8%8A%E4%B8%8B%E6%96%87%E7%9A%84%E6%98%BE%E5%AD%98%E4%B8%BB%E9%A1%B9%E6%98%AF%E7%B4%A2%E5%BC%95%E7%BC%93%E5%AD%98"><span class="nav-number">7.2.</span> <span class="nav-text">6.2 1M 上下文的显存主项是索引缓存</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%90%9E%E5%90%90%E4%B8%8E%E5%BB%B6%E8%BF%9F"><span class="nav-number">7.3.</span> <span class="nav-text">6.3 吞吐与延迟</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E8%AE%AD%E7%BB%83%E4%BE%A7%EF%BC%9A%E8%AF%81%E6%8D%AE%E5%BC%BA%E5%BA%A6%E5%88%86%E4%B8%89%E5%B1%82"><span class="nav-number">8.</span> <span class="nav-text">7. 训练侧：证据强度分三层</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E8%AF%84%E4%BC%B0%EF%BC%9A%E4%B8%89%E4%BB%B6%E5%81%9A%E5%AF%B9%E7%9A%84%E4%BA%8B%EF%BC%8C%E4%B8%89%E4%B8%AA%E4%BB%A3%E4%BB%B7%EF%BC%8C%E4%B8%89%E4%B8%AA%E6%9C%AA%E8%A7%A3"><span class="nav-number">9.</span> <span class="nav-text">8. 评估：三件做对的事，三个代价，三个未解</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E7%BB%99%E4%B8%8D%E5%90%8C%E8%AF%BB%E8%80%85%E7%9A%84%E8%90%BD%E7%82%B9"><span class="nav-number">10.</span> <span class="nav-text">9. 给不同读者的落点</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%85%A8%E6%99%AF%EF%BC%9A78-%E4%B8%AA%E7%89%A9%E7%90%86%E5%B1%82%E6%80%8E%E4%B9%88%E5%B1%95%E5%BC%80%E6%88%90-106-%E4%B8%AA%E5%B1%82%E6%A7%BD%E4%BD%8D"><span class="nav-number">2.</span> <span class="nav-text">1. 全景：78 个物理层怎么展开成 106 个层槽位</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E9%80%90%E7%BB%84%E4%BB%B6%EF%BC%9Aconfig-%E5%AD%97%E6%AE%B5%E4%B8%8E%E6%9D%83%E9%87%8D%E5%BD%A2%E7%8A%B6%E5%AF%B9%E7%85%A7"><span class="nav-number">3.</span> <span class="nav-text">2. 逐组件：config 字段与权重形状对照</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E6%B3%A8%E6%84%8F%E5%8A%9B%EF%BC%9AMLA-%E6%89%BF%E8%BD%BD%EF%BC%8CDSA-%E9%80%89%E8%B7%AF"><span class="nav-number">3.1.</span> <span class="nav-text">2.1 注意力：MLA 承载，DSA 选路</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-Indexer-%E7%9A%84%E6%8E%92%E5%B8%83%EF%BC%9A21-%E4%B8%AA%E7%8B%AC%E7%AB%8B%EF%BC%8C57-%E4%B8%AA%E5%85%B1%E4%BA%AB"><span class="nav-number">3.2.</span> <span class="nav-text">2.2 Indexer 的排布：21 个独立，57 个共享</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-MoE%EF%BC%9A256-%E8%B7%AF%E7%94%B1-1-%E5%85%B1%E4%BA%AB%EF%BC%8C%E5%89%8D%E4%B8%89%E5%B1%82%E7%A8%A0%E5%AF%86"><span class="nav-number">3.3.</span> <span class="nav-text">2.3 MoE：256 路由 + 1 共享，前三层稠密</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E8%A7%86%E8%A7%89%E5%A1%94%EF%BC%9A24-%E5%B1%82-ViT%EF%BC%8C%E4%B8%8D%E9%87%8F%E5%8C%96%EF%BC%8C%E4%B8%8D%E5%BE%AA%E7%8E%AF"><span class="nav-number">3.4.</span> <span class="nav-text">2.4 视觉塔：24 层 ViT，不量化，不循环</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-5-MTP-%E8%8D%89%E7%A8%BF%E5%B1%82%E4%B8%8E%E5%A4%9A%E5%A5%97%E7%BB%93%E6%9D%9F%E7%AC%A6"><span class="nav-number">3.5.</span> <span class="nav-text">2.5 MTP 草稿层与多套结束符</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%8F%82%E6%95%B0%E9%87%8F%E8%B4%A6%E6%9C%AC"><span class="nav-number">4.</span> <span class="nav-text">3. 参数量账本</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%BE%AA%E7%8E%AF%E5%8C%BA%E7%9A%84%E4%B8%89%E9%A1%B9%E6%94%B9%E9%80%A0%EF%BC%8C%E4%BB%A5%E5%8F%8A%E6%9D%83%E9%87%8D%E9%87%8C%E7%9A%84%E8%AF%81%E6%8D%AE"><span class="nav-number">5.</span> <span class="nav-text">4. 循环区的三项改造，以及权重里的证据</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E9%97%A8%E6%8E%A7%E6%B8%90%E8%BF%9B%E6%9B%B4%E6%96%B0%EF%BC%9A%E4%B8%80%E4%B8%AA-1-6144-%E7%9A%84%E7%BA%BF%E6%80%A7%E5%B1%82"><span class="nav-number">5.1.</span> <span class="nav-text">4.1 门控渐进更新：一个 [1, 6144] 的线性层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E6%B7%B7%E5%90%88-KV-cache%EF%BC%9A%E4%B8%A4%E8%B7%AF-bank%EF%BC%8C%E4%B8%80%E6%AC%A1-softmax"><span class="nav-number">5.2.</span> <span class="nav-text">4.2 混合 KV cache：两路 bank，一次 softmax</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E7%A8%80%E7%96%8F%E7%B4%A2%E5%BC%95%E5%A4%8D%E7%94%A8%EF%BC%9A%E7%AC%AC%E4%BA%8C%E8%BD%AE%E9%9B%B6-indexer-%E5%BC%80%E9%94%80"><span class="nav-number">5.3.</span> <span class="nav-text">4.3 稀疏索引复用：第二轮零 indexer 开销</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E8%B4%A6%E6%9C%AC%E4%BA%8C%EF%BC%9A%E6%98%BE%E5%AD%98%E4%B8%8E%E5%90%9E%E5%90%90"><span class="nav-number">6.</span> <span class="nav-text">5. 账本二：显存与吞吐</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E6%9D%83%E9%87%8D%E4%B8%8E%E6%9C%80%E4%BD%8E%E7%A1%AC%E4%BB%B6"><span class="nav-number">6.1.</span> <span class="nav-text">5.1 权重与最低硬件</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-1M-%E4%B8%8A%E4%B8%8B%E6%96%87%EF%BC%9AKV-latent-%E6%98%AF%E4%B8%8B%E9%99%90%EF%BC%8C%E7%B4%A2%E5%BC%95%E7%BC%93%E5%AD%98%E6%98%AF%E5%BC%B9%E6%80%A7%E9%A1%B9"><span class="nav-number">6.2.</span> <span class="nav-text">5.2 1M 上下文：KV latent 是下限，索引缓存是弹性项</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%90%9E%E5%90%90%E4%B8%8E%E5%BB%B6%E8%BF%9F"><span class="nav-number">6.3.</span> <span class="nav-text">5.3 吞吐与延迟</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E8%AE%AD%E7%BB%83%E4%BE%A7%EF%BC%9A%E8%AF%81%E6%8D%AE%E5%BC%BA%E5%BA%A6%E5%88%86%E4%B8%89%E5%B1%82"><span class="nav-number">7.</span> <span class="nav-text">6. 训练侧：证据强度分三层</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E4%B8%8E-DeepSeek-V4-1-Flash-%E7%9A%84%E5%AF%B9%E7%85%A7%EF%BC%9A%E5%8A%A0%E6%B7%B1%E5%BA%A6%EF%BC%8C%E8%BF%98%E6%98%AF%E7%9C%81%E5%B8%A6%E5%AE%BD"><span class="nav-number">8.</span> <span class="nav-text">7. 与 DeepSeek-V4.1-Flash 的对照：加深度，还是省带宽</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E4%B8%80%E5%BC%A0%E6%80%BB%E8%A1%A8"><span class="nav-number">8.1.</span> <span class="nav-text">7.1 一张总表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E5%8A%88%E5%8D%8A%E4%B8%8E%E5%8F%A0%E6%B7%B1%EF%BC%9A%E5%A4%8D%E7%94%A8%E7%9A%84%E4%B8%8D%E6%98%AF%E5%90%8C%E4%B8%80%E7%A7%8D%E4%B8%9C%E8%A5%BF"><span class="nav-number">8.2.</span> <span class="nav-text">7.2 劈半与叠深：复用的不是同一种东西</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-Full-Reindex-Reuse%EF%BC%9A%E7%B4%A2%E5%BC%95%E5%A4%8D%E7%94%A8%E7%9A%84%E4%B8%89%E5%85%83%E8%AE%BE%E8%AE%A1%E4%B8%8E%E4%BA%8C%E5%85%83%E8%AE%BE%E8%AE%A1"><span class="nav-number">8.3.</span> <span class="nav-text">7.3 Full &#x2F; Reindex &#x2F; Reuse：索引复用的三元设计与二元设计</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-Engram-%E4%B8%8E%E5%8F%82%E6%95%B0%E8%AE%B0%E5%BF%86%EF%BC%9A%E8%AE%B0%E5%BF%86%E6%94%BE%E5%9C%A8%E5%93%AA"><span class="nav-number">8.4.</span> <span class="nav-text">7.4 Engram 与参数记忆：记忆放在哪</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-5-SWA-%E7%9A%84%E4%B8%A4%E7%A7%8D%E6%80%81%E5%BA%A6%EF%BC%9A%E5%BF%85%E9%A1%BB%E5%AD%98%EF%BC%8C%E6%89%80%E4%BB%A5%E5%8F%AA%E5%AD%98-128%EF%BC%9B%E4%B8%8D%E5%80%BC%E5%BE%97%E5%AD%98%EF%BC%8C%E6%89%80%E4%BB%A5%E9%87%8D%E6%94%BE-128"><span class="nav-number">8.5.</span> <span class="nav-text">7.5 SWA 的两种态度：必须存，所以只存 128；不值得存，所以重放 128</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-6-%E4%B8%A4%E4%B8%AA%E6%95%B0%E9%87%8F%E7%BA%A7%E7%9A%84%E7%BC%93%E5%AD%98%E5%B7%AE%EF%BC%8C%E4%BB%A5%E5%8F%8A%E5%8F%A3%E5%BE%84"><span class="nav-number">8.6.</span> <span class="nav-text">7.6 两个数量级的缓存差，以及口径</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-Loop-%E5%AF%B9%E6%8E%A8%E7%90%86%E5%9F%BA%E7%A1%80%E8%AE%BE%E6%96%BD%E5%87%BA%E7%9A%84%E5%85%AD%E9%81%93%E9%A2%98"><span class="nav-number">9.</span> <span class="nav-text">8. Loop 对推理基础设施出的六道题</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E7%89%A9%E7%90%86%E5%B1%82%E4%B8%8D%E5%86%8D%E6%98%AF%E6%89%A7%E8%A1%8C%E5%B1%82%EF%BC%9A106-%E4%B8%AA%E9%80%BB%E8%BE%91%E6%A7%BD%E4%BD%8D"><span class="nav-number">9.1.</span> <span class="nav-text">8.1 物理层不再是执行层：106 个逻辑槽位</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E4%B8%A4%E5%A5%97-KV-bank-%E4%B8%8E%E5%88%86%E9%A1%B5%E5%99%A8"><span class="nav-number">9.2.</span> <span class="nav-text">8.2 两套 KV bank 与分页器</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E7%B4%A2%E5%BC%95%E7%9A%84%E6%8C%81%E4%B9%85%E5%8C%96%E8%BE%B9%E7%95%8C"><span class="nav-number">9.3.</span> <span class="nav-text">8.3 索引的持久化边界</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E5%86%85%E6%A0%B8%E7%A2%8E%E7%89%87%E4%B8%8E%E5%9B%BE%E6%8D%95%E8%8E%B7"><span class="nav-number">9.4.</span> <span class="nav-text">8.4 内核碎片与图捕获</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E6%8A%95%E6%9C%BA%E8%A7%A3%E7%A0%81%E4%B8%8E%E5%BE%AA%E7%8E%AF"><span class="nav-number">9.5.</span> <span class="nav-text">8.5 投机解码与循环</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-6-%E5%B9%B6%E8%A1%8C%E6%8B%93%E6%89%91%E3%80%81PD-%E4%B8%8E%E7%A1%AE%E5%AE%9A%E6%80%A7"><span class="nav-number">9.6.</span> <span class="nav-text">8.6 并行拓扑、PD 与确定性</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E7%A4%BE%E5%8C%BA%E6%94%AF%E6%8C%81%E7%8E%B0%E7%8A%B6%EF%BC%9Aday-0-%E6%98%AF%E6%80%8E%E4%B9%88%E6%8E%A5%E4%BD%8F%E7%9A%84"><span class="nav-number">10.</span> <span class="nav-text">9. 社区支持现状：day-0 是怎么接住的</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E6%94%AF%E6%8C%81%E7%9F%A9%E9%98%B5"><span class="nav-number">10.1.</span> <span class="nav-text">9.1 支持矩阵</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E6%97%B6%E9%97%B4%E7%BA%BF%EF%BC%9A%E5%BE%AA%E7%8E%AF%E4%B8%8D%E6%98%AF%E7%AC%AC%E4%B8%80%E6%AC%A1%E8%BF%9B%E5%BC%95%E6%93%8E"><span class="nav-number">10.2.</span> <span class="nav-text">9.2 时间线：循环不是第一次进引擎</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-%E4%B8%BA%E4%BB%80%E4%B9%88%E8%83%BD-day-0"><span class="nav-number">10.3.</span> <span class="nav-text">9.3 为什么能 day-0</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E6%88%90%E7%86%9F%E5%BA%A6%E5%88%86%E5%B1%82"><span class="nav-number">10.4.</span> <span class="nav-text">9.4 成熟度分层</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E8%AF%84%E4%BC%B0%EF%BC%9A%E4%B8%89%E4%BB%B6%E5%81%9A%E5%AF%B9%E7%9A%84%E4%BA%8B%EF%BC%8C%E4%B8%89%E4%B8%AA%E4%BB%A3%E4%BB%B7%EF%BC%8C%E4%B8%89%E4%B8%AA%E6%9C%AA%E8%A7%A3"><span class="nav-number">11.</span> <span class="nav-text">10. 评估：三件做对的事，三个代价，三个未解</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E7%BB%99%E4%B8%8D%E5%90%8C%E8%AF%BB%E8%80%85%E7%9A%84%E8%90%BD%E7%82%B9"><span class="nav-number">12.</span> <span class="nav-text">11. 给不同读者的落点</span></a></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -149,7 +153,7 @@
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">226</span>
+        <span class="site-state-item-count">227</span>
         <span class="site-state-item-name">标签</span></a>
       </div>
   </nav>
@@ -218,7 +222,7 @@
       <span class="post-meta-item-text">发表于</span>
       
 
-      <time title="创建时间：2026-12-24 15:20:00 / 修改时间：14:23:42" itemprop="dateCreated datePublished" datetime="2026-12-24T15:20:00+08:00">2026-12-24</time>
+      <time title="创建时间：2026-12-24 15:20:00 / 修改时间：14:46:20" itemprop="dateCreated datePublished" datetime="2026-12-24T15:20:00+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -239,8 +243,8 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p>GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重落到 ModelScope，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头三份一手材料复原它的结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754B 总参，每 token 物理激活约 40B，循环折算后约 55B。三项循环改造里，有两个配置外的零件能在权重名里找到对应张量：一对逐 token 标量门控，和一个 128-token 的滑窗 KV bank。</p>
-<p>账本部分有三条反直觉的结论：循环的边际显存只有约 2 MiB/序列，几乎为零；1M 上下文下真正的大头是 DSA 的 top-k 索引缓存，168 KiB/token，占每 token 显存的 79%，而不是 KV 本身；单位任务成本是它最明显的短板，Artificial Analysis 的成本维度排在同组 18/18。最后给出评估：值得抄的四项工程决定，和三个尚未回答的问题。</p>
+    <div class="post-body" itemprop="articleBody"><p>GLM-5.4 是智谱第一代把“循环深度”落到旗舰规模的模型：78 个物理层里取中间 28 层，权重不动、跑两遍。12 月 22 日晚权重开始出现在 ModelScope，23 日正式放出，这件事第一次可以按张量逐项核对。本文用 config.json、权重索引和分片头复原结构：26 层 prelude + 28 层 loop × 2 + 24 层 coda，物理 78 层、有效 106 个层槽位；754B 总参，每 token 物理激活约 40B，循环折算后约 55B。三项循环改造里，两个配置外的零件能在权重名里找到对应张量：一对逐 token 标量门控，和一个 128-token 的滑窗 KV bank。</p>
+<p>然后把两件事展开。第一，和 DeepSeek-V4.1-Flash 放在一起看：后者用编码器/解码器劈半（CED）、Full/Reindex/Reuse 三元复用、Engram 条件记忆，走的是把 KV 与激活压到极致的减法路线；GLM-5.4 走的是在同一份权重上叠深度的加法路线。两者都在“复用”上做文章，但一个在时间轴上复用同一层，一个在空间轴上让后半借前半。第二，工程侧：循环给推理基础设施出了哪几道题，以及 vLLM、SGLang、TokenSpeed、昇腾与 AMD 在权重放出当天是怎么接住它的。</p>
 <span id="more"></span>
 <style>
 .post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
@@ -251,75 +255,14 @@
 <ul>
 <li><strong>结构</strong>：78 个物理层 = 26 层 prelude + 28 层 loop + 24 层 coda。中间 28 层权重共享跑两轮，有效深度 106，比 78 层加深 35.9%。配置里就是四个整数：<code>loop_prelude_layers=26</code>、<code>loop_layers=28</code>、<code>loop_coda_layers=24</code>、<code>loop_cycles=2</code>，没有第三套隐藏权重。</li>
 <li><strong>规模</strong>：754B 总参，MoE 占 97.8%。每 token 物理激活 40.3B，与 Artificial Analysis 标注的 40B 吻合；循环折算后约 55B。权重是 MXFP8，726.7 GiB，282 个分片，118 980 个张量。</li>
-<li><strong>循环要对价</strong>：每 token 的乘加量从约 40B 参数份涨到约 55B 参数份，+36%。这是所有 token 都要付的固定成本，不是按需分配的 test-time compute。</li>
+<li><strong>循环要对价</strong>：每 token 乘加量从约 40B 参数份涨到约 55B 参数份，+36%。这是所有 token 都要付的固定成本，不是按需分配的 test-time compute；prefill 时整段 prompt 也要走两遍循环区。社区里已有评论指出：加深的是“当前 token 的推理深度”，上下文本身的表示并没有变深。</li>
 <li><strong>显存增量被压到接近零</strong>：第二轮只新增 28 层 × 128 token 的滑窗 KV，约 2 MiB/序列；索引不重算。朴素实现要在 1M 上下文下多存 43.9 GiB，两者差约 2.3 万倍。</li>
-<li><strong>1M 上下文的成本主项是索引缓存，不是 KV</strong>：21 个 indexer 层 × 2048 索引 × 4 字节 = 168 KiB/token，是 KV latent 的 3.8 倍。用 SGLang 公布的 4×GB300 单 tray 1.09M 槽位反推得 220 KiB/token，与估算的 212 KiB/token 差 4%。</li>
+<li><strong>1M 上下文的成本主项是索引缓存，但存多少由引擎决定</strong>：KV latent 固定 43.9 KiB/token；若 21 个 indexer 层的 top-k 集合按 4 字节下标全部物化，再加 168 KiB/token，是 KV latent 的 3.8 倍。SGLang 在 4×GB300 上报 1.09M 槽位，反推 220 KiB/token，与“全量物化”一致；H200 单卡 340 544 槽位与 MI350X DP8 每 rank 2.0M tokens 反推只有 95 与约 80 KiB/token，只容得下更窄的存储。架构图写的是 <code>Per-Layer Cache: KV Latent + Top-k</code>，物理布局与生命周期则没规定，这是留给引擎的接口空白。</li>
+<li><strong>和 DeepSeek-V4.1-Flash 是两条相反的路线</strong>：GLM 加深度（754B / 40B 激活 / 每 token 缓存约 212 KiB 上限）；V4.1-Flash 减带宽（552B 骨干 + 196B Engram，prefill 激活 8B，全局 KV 890 B/token，40 层劈成 20 编码 + 20 解码）。每 token 缓存差两个数量级，但口径并不完全对齐，第 7 节逐项拆。</li>
+<li><strong>社区接得很快，因为循环主要是调度与缓存层的改动</strong>：vLLM 在构建期把 78 个存储层摊成 106 个执行槽位，权重只加载、量化、均衡一次；两路 KV bank 用两次稀疏 MLA 加一次 latent 空间合并等价成单次 softmax；融合边界内核让 TP decode 步时快 1.16–1.44 倍；RL 侧 41 步、1860 万 token 的 log-prob 与训练端逐位一致。</li>
 <li><strong>一处命名不一致</strong>：config 的 <code>modules_to_not_convert</code> 写的是 <code>loop_damp_gates.0/.1</code>，权重里叫 <code>loop_region_gate_1_0</code> / <code>loop_region_gate_1_1</code>。写加载器或做算子替换时按权重名匹配，别按 config 字段硬编码。</li>
-<li><strong>评估</strong>：工程上是 looped LM 这条线最可部署的一次；能力上目前只有厂商口径和一个第三方指数（AA 37 分，同组第 4/18），成本维度排 18/18。它买了深度，没买便宜。</li>
 </ul>
-<h2 id="1-事实基线：这次能拿到什么">1. 事实基线：这次能拿到什么</h2>
-<p>先划清口径。本文所有结构数字来自仓库里的 <code>config.json</code>（56 KB 原始 JSON）、<code>model.safetensors.index.json</code>（118 980 个张量名到分片号的映射）和第一个分片的 safetensors 头；官方博客、部署配方、第三方评测只用来对照，不当作结构证据。</p>
-<table>
-<thead>
-<tr>
-<th>项目</th>
-<th>数值</th>
-<th>来源</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>发布 / API 上线</td>
-<td>2026-11-23 / 2026-12-02</td>
-<td>官方博客、开放平台发布记录</td>
-</tr>
-<tr>
-<td>权重上传</td>
-<td>2026-12-22 22:30 CST，LICENSE 于 12-24 更新</td>
-<td>仓库提交时间戳</td>
-</tr>
-<tr>
-<td>文件构成</td>
-<td>282 个 safetensors + 索引 + tokenizer 等，共 293 条</td>
-<td><code>repo/files</code> 接口</td>
-</tr>
-<tr>
-<td>权重体积</td>
-<td>726.7 GiB（780.2 GB）</td>
-<td>分片大小求和</td>
-</tr>
-<tr>
-<td>权重量化</td>
-<td>MXFP8：E4M3 + UE8M0 scale，block 1×32</td>
-<td><code>quantization_config</code></td>
-</tr>
-<tr>
-<td>总参 / 激活</td>
-<td>754B / 约 40B</td>
-<td>AA、vLLM 配方；本文逐项加总 753.7B / 40.3B</td>
-</tr>
-<tr>
-<td>上下文 / 最大输出</td>
-<td>1 048 576 / 128K</td>
-<td><code>max_position_embeddings</code>、官方文档</td>
-</tr>
-<tr>
-<td>词表 / 输出头</td>
-<td>154 880，不共享</td>
-<td><code>vocab_size</code>、<code>tie_word_embeddings=false</code></td>
-</tr>
-<tr>
-<td>架构类 / 框架版本</td>
-<td><code>GlmLoopForConditionalGeneration</code>，<code>model_type=glm_loop</code>，transformers 5.28.0</td>
-<td><code>config.json</code></td>
-</tr>
-</tbody>
-</table>
-<p>三条命令可以自己复现，不需要下载 700 多 GiB：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">BASE=<span class="string">&quot;https://www.modelscope.ai/api/v1/models/zai-org/GLM-5.4/repo?FilePath=&quot;</span></span><br><span class="line">curl -sL <span class="string">&quot;<span class="variable">$&#123;BASE&#125;</span>config.json&quot;</span>                      <span class="comment"># 56 KB 结构配置</span></span><br><span class="line">curl -sL <span class="string">&quot;<span class="variable">$&#123;BASE&#125;</span>model.safetensors.index.json&quot;</span>     <span class="comment"># 13 MB 张量名 → 分片</span></span><br><span class="line">curl -sL <span class="string">&quot;https://www.modelscope.ai/api/v1/models/zai-org/GLM-5.4/repo/files?Revision=master&amp;Recursive=true&quot;</span></span><br></pre></td></tr></table></figure>
-<p>想看某个张量的真实形状，按 HTTP Range 只取分片头的几 KB 就够：</p>
-<figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">import</span> json, struct, urllib.request</span><br><span class="line">url = BASE + <span class="string">&quot;model-00001-of-00282.safetensors&quot;</span></span><br><span class="line">rng = <span class="keyword">lambda</span> a, b: urllib.request.urlopen(</span><br><span class="line">    urllib.request.Request(url, headers=&#123;<span class="string">&quot;Range&quot;</span>: <span class="string">f&quot;bytes=<span class="subst">&#123;a&#125;</span>-<span class="subst">&#123;b&#125;</span>&quot;</span>&#125;)).read()</span><br><span class="line">n = struct.unpack(<span class="string">&quot;&lt;Q&quot;</span>, rng(<span class="number">0</span>, <span class="number">7</span>))[<span class="number">0</span>]</span><br><span class="line">hdr = json.loads(rng(<span class="number">8</span>, <span class="number">7</span> + n))</span><br><span class="line"><span class="built_in">print</span>(hdr[<span class="string">&quot;loop_region_gate_1_0.weight&quot;</span>])   <span class="comment"># BF16, [1, 6144]</span></span><br></pre></td></tr></table></figure>
-<h2 id="2-全景：78-个物理层怎么展开成-106-个层槽位">2. 全景：78 个物理层怎么展开成 106 个层槽位</h2>
+<h2 id="1-全景：78-个物理层怎么展开成-106-个层槽位">1. 全景：78 个物理层怎么展开成 106 个层槽位</h2>
 <p>Loop Transformer 的定义只有一句话：一组权重共享的层在一次前向里被执行多轮，每一轮以上一轮的隐状态为输入。放到 GLM-5.4 上就是下面这张图。</p>
 <iframe src="fig1-loop-architecture.html" width="100%" height="560" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：GLM-5.4 的 78 个物理层如何展开成 106 个有效层槽位"></iframe>
 <p>物理层按 1 起始编号：L1–L26 是 prelude，L27–L54 是循环区，L55–L78 是 coda。config 里的层数组是 0 起始，所以 <code>indexer_types[i]</code> 对应 L(i+1)。有效层槽位</p>
@@ -328,8 +271,8 @@
 <p>物理层数没变，参数没变，每个 token 多走了 28 层。这一点决定了后面所有的账：<strong>收益和代价都来自“同一份权重被多算一次”</strong>，而不是“模型变大”。</p>
 <p>与基座的关系要说清楚。GLM-5 基座本身就是 78 层、256 路由专家、DSA 稀疏注意力的结构（技术报告 arXiv 2602.15763，2026 年 2 月）。5.4 没有改层数，也没有推翻注意力与 MoE，只是把中间 28 层标记成循环区并继续训练。官方明确说没有从头预训练循环模型，原因是等算力下权重共享的循环模型打不过非共享模型；把已训好的基座改造成循环结构，用较小的算力增量换取深度，是这条路线的核心取舍。GLM-5.3 到 5.4 不是同基座上的后训练迭代，而是第一次动了结构。</p>
 <p>顺带排除两个误读：5.4 没有沿用 5.3-Flash 的“线性注意力 + 稀疏注意力”混合，78 层 <code>layer_types</code> 全是 <code>indexed_attention</code>；它也不是“层数从 78 加到 106”，权重索引里只有 L1–L78 加一个 MTP 块（第 79 个），没有 106 套层参数。</p>
-<h2 id="3-逐组件：config-字段与权重形状对照">3. 逐组件：config 字段与权重形状对照</h2>
-<h3 id="3-1-注意力：MLA-承载，DSA-选路">3.1 注意力：MLA 承载，DSA 选路</h3>
+<h2 id="2-逐组件：config-字段与权重形状对照">2. 逐组件：config 字段与权重形状对照</h2>
+<h3 id="2-1-注意力：MLA-承载，DSA-选路">2.1 注意力：MLA 承载，DSA 选路</h3>
 <p>78 层主干全部是 MLA，区别只在有没有自己的 indexer。</p>
 <table>
 <thead>
@@ -379,7 +322,7 @@
 </table>
 <p>单层 MLA 参数 165.0M，其中 <code>o_proj</code> 一项占 100.7M，六成以上；<code>kv_b_proj</code> 14.7M。76 层注意力合计 13.04B，只占总量 1.7%。MLA 的作用是把 KV 压成 576 维的 latent（512 的 <code>kv_lora_rank</code> 加 64 维 rope key），这决定了后面 KV 账本的基数。</p>
 <p><code>mrope_section</code> 是 3 段而不是文本模型的 1 段，说明位置编码按时间 / 高 / 宽切分，直接服务于图像与视频帧输入；视觉 token 与文本 token 在同一套旋转位置编码下混排。<code>rope_theta</code> 取到 8e6，是为 1M 上下文做频域外推的常见配置。</p>
-<h3 id="3-2-Indexer-的排布：21-个独立，57-个共享">3.2 Indexer 的排布：21 个独立，57 个共享</h3>
+<h3 id="2-2-Indexer-的排布：21-个独立，57-个共享">2.2 Indexer 的排布：21 个独立，57 个共享</h3>
 <p><code>indexer_types</code> 是一个长度 78 的数组，<code>full</code> 表示该层有自己的 indexer，<code>shared</code> 表示复用最近一个 <code>full</code> 层选出的 top-k 集合。实测分布：</p>
 <ul>
 <li><code>full</code> 层共 21 个，0 起始下标为 0、1、2、6、10、14、…、74。换算成 1 起始就是 L1、L2、L3、L7、L11、…、L75。</li>
@@ -387,9 +330,9 @@
 <li>按层区划分：prelude 8 个（L1/2/3、7、11、15、19、23），循环区 7 个（L27、31、35、39、43、47、51），coda 6 个（L55、59、63、67、71、75）。</li>
 <li>第 79 块，也就是 MTP 草稿层，另带一个 indexer，所以权重索引里有 indexer 张量的层是 22 个。</li>
 </ul>
-<p>每个 indexer 9.37M 参数，22 个合计 0.21B，可以忽略。但它的存在方式决定了两个成本：每层一次 top-2048 检索的算力，以及要为每个 query token 保存的索引集合。前者靠“每 4 层一个”和“第二轮复用”削减，后者是 1M 上下文下显存的主项，第 6 节细算。</p>
+<p>每个 indexer 9.37M 参数，22 个合计 0.21B，可以忽略。但它的存在方式决定了两个成本：每层一次 top-2048 检索的算力，以及要为每个 query token 保存的索引集合。前者靠“每 4 层一个”和“第二轮复用”削减，后者是 1M 上下文下显存的主项，第 5 节细算。</p>
 <p>attention bias 全关（<code>attention_bias=false</code>），但 indexer 的 <code>k_norm</code> 带 bias；MoE 路由的 <code>e_score_correction_bias</code> 也保留，这两个小偏差项在量化时都被排除在 MXFP8 之外。</p>
-<h3 id="3-3-MoE：256-路由-1-共享，前三层稠密">3.3 MoE：256 路由 + 1 共享，前三层稠密</h3>
+<h3 id="2-3-MoE：256-路由-1-共享，前三层稠密">2.3 MoE：256 路由 + 1 共享，前三层稠密</h3>
 <table>
 <thead>
 <tr>
@@ -430,7 +373,7 @@
 </table>
 <p>单层 MoE 的静态参数是 256 × 3 × 6144 × 2048 = 9.66B，加 1 个共享专家 37.7M 和路由 1.6M，共 9.703B。75 个稀疏主干层加 MTP 层共 76 层，合计 737.4B，占全部参数的 97.8%。每个专家 37.75M，8 路由 + 1 共享每 token 激活 341.3M，路由稀疏度约 3.4%。</p>
 <p>这组超参与 GLM-5 基座同构：256 选 8、专家中间维 2048、共享 1 个。换句话说，循环改造没有顺手改 MoE 的形状，这也是“继续训练改造”路线能成立的前提——基座的路由分布与专家权重全部沿用。</p>
-<h3 id="3-4-视觉塔：24-层-ViT，不量化，不循环">3.4 视觉塔：24 层 ViT，不量化，不循环</h3>
+<h3 id="2-4-视觉塔：24-层-ViT，不量化，不循环">2.4 视觉塔：24 层 ViT，不量化，不循环</h3>
 <table>
 <thead>
 <tr>
@@ -467,11 +410,11 @@
 </table>
 <p>视觉塔约 0.45B 参数，权重名在 <code>model.visual.*</code> 下，全部 <strong>不进 MXFP8</strong>，保持 BF16：<code>modules_to_not_convert</code> 把 <code>visual</code> 整棵树列进去了。原因是视觉塔只在前向处理图像时才用，量化收益小、掉点风险大。文本侧对应 <code>image_token_id=154854</code>、起止符 154830/154831，视频侧 154855、154832/154833。</p>
 <p>一个工程细节：SGLang 的 PD 分离配方里 decode 节点可以跳过视觉塔加载，prefill 节点才加载。视觉塔不循环、不量化、只在 prefill 用，这三条让多模态的增量成本集中可控。</p>
-<h3 id="3-5-MTP-草稿层与多套结束符">3.5 MTP 草稿层与多套结束符</h3>
+<h3 id="2-5-MTP-草稿层与多套结束符">2.5 MTP 草稿层与多套结束符</h3>
 <p><code>num_nextn_predict_layers=1</code>，第 79 块是一个独立的 MTP 块：<code>eh_proj</code>（隐状态拼接后投影）、<code>enorm</code>、<code>hnorm</code>、一层完整 MoE、一层完整 MLA（含 indexer）、<code>shared_head.norm</code> 和 <code>input_layernorm</code>、<code>post_attention_layernorm</code>。它约 9.95B 参数，占权重文件的一块，但在 <code>num_hidden_layers=78</code> 之外，所以 754B 总参里包含它，而 106 个有效层槽位不包含它。<code>index_share_for_mtp_iteration=true</code> 意味着草稿迭代之间也复用索引。</p>
-<p>部署侧直接把它当 EAGLE 草稿头用：SGLang 传 <code>--speculative-algorithm EAGLE</code> 即可，纯 TP 配方默认 3 步，GB300 的 TP4/TP8 与长上下文配方用 5 步；vLLM 用 <code>--speculative-config '&#123;&quot;method&quot;:&quot;mtp&quot;,&quot;num_speculative_tokens&quot;:3&#125;'</code>。</p>
+<p>部署侧直接把它当 EAGLE 草稿头用：SGLang 传 <code>--speculative-algorithm EAGLE</code> 即可，纯 TP 配方默认 3 步，GB300 的 TP4/TP8 与长上下文配方用 5 步；vLLM 用 <code>--speculative-config '&#123;&quot;method&quot;:&quot;mtp&quot;,&quot;num_speculative_tokens&quot;:3&#125;'</code>，另外还能挂外部的 DFlash2 草稿器，每步提 5 个 token。</p>
 <p><code>eos_token_id</code> 是三个值：[154820, 154827, 154829]，<code>pad_token_id</code> 与第一个相同。多个结束符通常对应思考段、正文段、工具调用段各自的可终止位置；对推理框架的实际影响是停词判断要做集合匹配，而不是单值比较。</p>
-<h2 id="4-参数量账本">4. 参数量账本</h2>
+<h2 id="3-参数量账本">3. 参数量账本</h2>
 <p>按 config 逐项加总（MTP 计入主干同构的一层，视觉塔按结构估算约 0.45B，MTP 的 eh_proj 投影 0.08B 落在估算误差内）：</p>
 <table>
 <thead>
@@ -577,10 +520,10 @@
 </tr>
 </tbody>
 </table>
-<p>不含 embedding 与 lm_head 的 40.3B 正好对上 AA 标注的 40B。SGLang 报的是 42B 物理 / 56B 折算，口径略宽，量级一致。一句话：<strong>激活 40B 的模型，每 token 付 55B 的乘加</strong>。按 2×激活参数估，约 109 GFLOP/token，同结构不循环的 78 层版本约 81 GFLOP/token，多 35%。</p>
-<h2 id="5-循环区的三项改造，以及权重里的证据">5. 循环区的三项改造，以及权重里的证据</h2>
+<p>不含 embedding 与 lm_head 的 40.3B 正好对上 AA 标注的 40B。各家的激活口径并不统一：vLLM 配方写约 32B，SGLang 写约 42B 物理 / 56B 折算，差别在是否把注意力、共享专家、embedding 与输出头算进去。量级一致：<strong>激活 40B 的模型，每 token 付 55B 的乘加</strong>。按 2×激活参数估，约 109 GFLOP/token；同结构不循环的 78 层版本约 81 GFLOP/token，多 35%。这笔账还没算 DSA indexer 的打分，它在长上下文下会变成另一项与主干同量级的开销，第 7.3 节展开。</p>
+<h2 id="4-循环区的三项改造，以及权重里的证据">4. 循环区的三项改造，以及权重里的证据</h2>
 <p>把“中间层跑两遍”做成可训练、可部署，官方做了三件事。前两件有直接的权重与配置证据，第三件由配置 + 官方图 + 部署配方三方一致确认。</p>
-<h3 id="5-1-门控渐进更新：一个-1-6144-的线性层">5.1 门控渐进更新：一个 [1, 6144] 的线性层</h3>
+<h3 id="4-1-门控渐进更新：一个-1-6144-的线性层">4.1 门控渐进更新：一个 [1, 6144] 的线性层</h3>
 <p>循环区的写法是残差插值，而不是覆盖：</p>
 <p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>x</mi><mn>0</mn></msub><mo>=</mo><mtext>Prelude</mtext><mo stretchy="false">(</mo><mi>e</mi><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>h</mi><mi>k</mi></msub><mo>=</mo><mtext>Loop</mtext><mo stretchy="false">(</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><msub><mi>x</mi><mi>k</mi></msub><mo>=</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo>+</mo><msub><mi>β</mi><mi>k</mi></msub><mo>⊙</mo><mo stretchy="false">(</mo><msub><mi>h</mi><mi>k</mi></msub><mo>−</mo><msub><mi>x</mi><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="1em"/><mi>k</mi><mo>=</mo><mn>1</mn><mo separator="true">,</mo><mn>2</mn></mrow><annotation encoding="application/x-tex">x_0 = \text{Prelude}(e),\qquad
 h_k = \text{Loop}(x_{k-1}),\qquad
@@ -592,8 +535,9 @@ x_k = x_{k-1} + \beta_k \odot (h_k - x_{k-1}),\quad k=1,2
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">loop_region_gate_1_0.weight   BF16  [1, 6144]</span><br><span class="line">loop_region_gate_1_0.bias     BF16  [1]</span><br><span class="line">loop_region_gate_1_1.weight   BF16  [1, 6144]</span><br><span class="line">loop_region_gate_1_1.bias     BF16  [1]</span><br></pre></td></tr></table></figure>
 <p>共 12 290 个参数，占总量不到二十万分之一，却是整个循环能不能训起来的关键。原因在残差流的尺度：直接把每轮输出写回，多轮之后激活范数逐轮膨胀，coda 收到的是分布漂移过的表示。乘以一个标量门再插值，等于让网络自己决定“这一轮改多少”。</p>
 <p>按官方描述，训练后的门控出现了分工：第一轮门值普遍偏小，主要建立全局上下文状态、稳住尺度；第二轮门放开，把精修结果充分写回。门值还会随 token 的预测难度变化，越难的位置首轮写入越大。这条描述给出了两个可检验的预测，权重公开之后是便宜又有意思的实验：同一层上 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 的均值应显著小于 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\beta_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>；<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 应与该 token 的预测熵或 loss 正相关。</p>
-<p>一个必须点出的坑：config 的 <code>modules_to_not_convert</code> 里列的是 <code>model.language_model.loop_damp_gates.0</code>、<code>.1</code>，而分片里的真实张量名是 <code>loop_region_gate_1_0</code>、<code>loop_region_gate_1_1</code>，并且不在 <code>language_model.*</code> 命名空间下。这两个名字都带 Galore/门控语义，但加载器按权重名匹配，按 config 字段去找会拿到空张量。做量化排除、算子融合或逐层分析时留意。</p>
-<h3 id="5-2-混合-KV-cache：两路-bank，一次-softmax">5.2 混合 KV cache：两路 bank，一次 softmax</h3>
+<p>vLLM 的实现侧提供了另一个佐证：门控更新被做成一个挂在层区入口的小钩子，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>β</mi></mrow><annotation encoding="application/x-tex">\beta</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0528em;">β</span></span></span></span> 由“带门控的 RMSNorm”算出，并且被并进融合边界内核，和 all-reduce、残差加、下一层量化一起完成。它是一个每 token 的标量乘以一个 6144 维向量，开销可以忽略，但必须出现在正确的位置——循环区进入前一次，退出时一次。</p>
+<p>一个必须点出的坑：config 的 <code>modules_to_not_convert</code> 里列的是 <code>model.language_model.loop_damp_gates.0</code>、<code>.1</code>，而分片里的真实张量名是 <code>loop_region_gate_1_0</code>、<code>loop_region_gate_1_1</code>，并且不在 <code>language_model.*</code> 命名空间下。加载器按权重名匹配，按 config 字段去找会拿到空张量。做量化排除、算子融合或逐层分析时留意。</p>
+<h3 id="4-2-混合-KV-cache：两路-bank，一次-softmax">4.2 混合 KV cache：两路 bank，一次 softmax</h3>
 <p>第二轮不重算整份上下文 KV。做法是两个 bank 并存：</p>
 <ul>
 <li><strong>Bank A</strong>：Pass 1 为每个 query 选出的 top-2048 稀疏 KV，覆盖全上下文，Pass 2 直接读；键值来自第一轮的表示。</li>
@@ -604,99 +548,375 @@ x_k = x_{k-1} + \beta_k \odot (h_k - x_{k-1}),\quad k=1,2
 <p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>M</mi><mtext>extra</mtext></msub><mo>=</mo><msub><mi>L</mi><mtext>loop</mtext></msub><mo>×</mo><mi>W</mi><mo>×</mo><msub><mi>d</mi><mtext>kv</mtext></msub><mo>=</mo><mn>28</mn><mo>×</mo><mn>128</mn><mo>×</mo><mn>576</mn><mo>=</mo><mn>2.06</mn><mtext> MB/序列</mtext><mo>≈</mo><mn>1.97</mn><mtext> MiB</mtext></mrow><annotation encoding="application/x-tex">M_{\text{extra}} = L_{\text{loop}} \times W \times d_{\text{kv}} = 28 \times 128 \times 576 = 2.06\ \text{MB/序列} \approx 1.97\ \text{MiB}
 </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.109em;">M</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">extra</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">L</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">loop</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">d</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">kv</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">28</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">128</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">576</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">2.06</span><span class="mspace"> </span><span class="mord text"><span class="mord">MB/</span><span class="mord cjk_fallback">序列</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">1.97</span><span class="mspace"> </span><span class="mord text"><span class="mord">MiB</span></span></span></span></span></span></p>
 <p>对比一下朴素实现：第二轮独立保存一份全上下文 KV，1M token、FP8 下是 43.9 GiB，两者差约 22 800 倍。这个设计是 GLM-5.4 能在 1M 上下文下把“多循环一轮”的部署成本压到接近 GLM-5.3 的根本原因。</p>
-<h3 id="5-3-稀疏索引复用：第二轮零-indexer-开销">5.3 稀疏索引复用：第二轮零 indexer 开销</h3>
+<p>vLLM 把这个结构落成了两次稀疏 MLA 调用：第二轮层分别对 Bank A 与 Bank B 各做一次稀疏注意力，然后在 512 维 latent 空间里用 <code>merge_attn_states</code> 合并，再只做一次 <code>W_UV</code> 上投影。数学上等价于对两路 bank 做一次 softmax，但上投影只跑一次，省下的正是循环区 28 层最贵的那个 GEMM（<code>o_proj</code> 那种量级）。第二轮层在引擎里被当作滑窗层管理，窗口外的旧页会被释放。</p>
+<h3 id="4-3-稀疏索引复用：第二轮零-indexer-开销">4.3 稀疏索引复用：第二轮零 indexer 开销</h3>
 <p>Pass 2 的 28 层一概不跑 indexer，直接拿 Pass 1 的 top-k 集合。官方说实验里这与每轮重算几乎等价。从配置看这是全局一致的规则，没有按层或按 token 的分支：<code>indexer_types</code> 描述的是物理层，而循环区 7 个 <code>full</code> 层只在第一轮生效。</p>
-<p>这一条同时省了两笔：indexer 前向算力（每个 indexer 层 9.37M 参数，与主干 506M 相比不大，但检索是逐 token 的），以及索引集合的存储（复用意味着 Pass 2 不需要第二套 2048 索引）。对 1M 上下文来说，后者的意义远大于前者。</p>
-<h2 id="6-账本二：显存与吞吐">6. 账本二：显存与吞吐</h2>
-<h3 id="6-1-权重与最低硬件">6.1 权重与最低硬件</h3>
+<p>这一条同时省了两笔：indexer 前向算力（每个 indexer 层 9.37M 参数，与主干 506M 相比不大，但检索是逐 token 的），以及索引集合的重算。它和 4.2 的代价是配套的：<strong>复用一个东西的前提是它还在</strong>。Pass 2 要读 Pass 1 选出的 top-k，这份 selection 就不能是“算完即弃的临时变量”，而要属于缓存状态——官方架构图上，循环区的缓存明确写作 <code>Per-Layer Cache: KV Latent + Top-k</code>。第 5.2 节和第 8.3 节会看到，这个“要还在”的要求正是 infra 侧最不确定的一块。</p>
+<h2 id="5-账本二：显存与吞吐">5. 账本二：显存与吞吐</h2>
+<h3 id="5-1-权重与最低硬件">5.1 权重与最低硬件</h3>
 <p>726.7 GiB 对应 754B 参数，平均 1.035 字节/参数，正好解释得通：权重主体 E4M3 占 1 字节，每 32 个元素一个 UE8M0 scale 再加 1/32 字节；embedding、lm_head、norm、路由门、indexer 的 norm 与权重投影、门控、整个视觉塔保持 BF16，把均值抬到 1.035。</p>
-<p>部署门槛按官方配方：4×GB300 一个 tray 做 TP4，或 8×B300 做 TP8，或 8×MI350X/MI355X 做 DP8 + EP8；H200 要用 Block-128 FP8 变体，约 705 GiB，单节点 8 卡能装下权重，但 1M 上下文只跑得到 256K–320K。社区还有 NVFP4 版本约 434 GiB，能进单张 4×GB200 tray。软件侧要 transformers ≥ 5.26、vLLM 0.37 的专用镜像、SGLang 的 <code>glm-5.4</code> 镜像，或 TokenSpeed。</p>
-<h3 id="6-2-1M-上下文的显存主项是索引缓存">6.2 1M 上下文的显存主项是索引缓存</h3>
-<p>把每 token 的缓存拆开看（FP8 KV，1M = 1 048 576 token）：</p>
+<p>部署门槛按官方配方：4×GB300 一个 tray 做 TP4，或 8×B300 做 TP8，或 8×MI350X/MI355X 做 DP8 + EP8；H200 要用 Block-128 FP8 变体，约 705 GiB，单节点 8 卡能装下权重，但 1M 上下文只跑得到 256K–320K。社区还有 NVFP4 版本约 434 GiB，能进单张 4×GB200 tray，以及 MXFP4-FP8 的 384 GiB 版。软件侧要 transformers ≥ 5.26、vLLM 0.37 的专用镜像、SGLang 的 <code>glm-5.4</code> 镜像，或 TokenSpeed。</p>
+<h3 id="5-2-1M-上下文：KV-latent-是下限，索引缓存是弹性项">5.2 1M 上下文：KV latent 是下限，索引缓存是弹性项</h3>
+<p>先把确定的一笔算掉。MLA 把 KV 压成 576 维 latent，78 层每 token：</p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>M</mi><mtext>kv</mtext></msub><mo>=</mo><mn>78</mn><mo>×</mo><mn>576</mn><mtext> B</mtext><mo>=</mo><mn>43.9</mn><mtext> KiB/token</mtext><mspace width="1em"/><mo>⇒</mo><mspace width="1em"/><mn>1</mn><mtext>M token</mtext><mo>≈</mo><mn>43.9</mn><mtext> GiB（FP8）</mtext></mrow><annotation encoding="application/x-tex">M_{\text{kv}} = 78 \times 576\ \text{B} = 43.9\ \text{KiB/token} \quad\Rightarrow\quad 1\text{M token} \approx 43.9\ \text{GiB（FP8）}
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.109em;">M</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">kv</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">78</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">576</span><span class="mspace"> </span><span class="mord text"><span class="mord">B</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">43.9</span><span class="mspace"> </span><span class="mord text"><span class="mord">KiB/token</span></span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⇒</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">1</span><span class="mord text"><span class="mord">M token</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">43.9</span><span class="mspace"> </span><span class="mord text"><span class="mord">GiB</span><span class="mord cjk_fallback">（</span><span class="mord">FP8</span><span class="mord cjk_fallback">）</span></span></span></span></span></span></p>
+<p>这一笔没有争议。争议在索引。架构图说每层缓存 <code>KV Latent + Top-k</code>，如果 21 个 indexer 层的 top-k 集合按每个 token 2048 条、每条 4 字节下标全部物化：</p>
+<p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>M</mi><mtext>idx</mtext></msub><mo>=</mo><mn>21</mn><mo>×</mo><mn>2048</mn><mo>×</mo><mn>4</mn><mtext> B</mtext><mo>=</mo><mn>168</mn><mtext> KiB/token</mtext><mspace width="1em"/><mo>⇒</mo><mspace width="1em"/><mn>1</mn><mtext>M token</mtext><mo>≈</mo><mn>168</mn><mtext> GiB</mtext></mrow><annotation encoding="application/x-tex">M_{\text{idx}} = 21 \times 2048 \times 4\ \text{B} = 168\ \text{KiB/token} \quad\Rightarrow\quad 1\text{M token} \approx 168\ \text{GiB}
+</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.109em;">M</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.109em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">idx</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">21</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.7278em;vertical-align:-0.0833em;"></span><span class="mord">2048</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">×</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">4</span><span class="mspace"> </span><span class="mord text"><span class="mord">B</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord">168</span><span class="mspace"> </span><span class="mord text"><span class="mord">KiB/token</span></span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">⇒</span><span class="mspace" style="margin-right:1em;"></span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6944em;"></span><span class="mord">1</span><span class="mord text"><span class="mord">M token</span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">≈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord">168</span><span class="mspace"> </span><span class="mord text"><span class="mord">GiB</span></span></span></span></span></span></p>
+<p>两项相加 211.9 KiB/token，索引占 79%。这个“全量物化”模型可以用引擎公布的容量数字校验，但不同平台的答案并不一致：</p>
 <table>
 <thead>
 <tr>
-<th>项目</th>
-<th>计算式</th>
-<th>每 token</th>
-<th>1M 合计</th>
-<th>占比</th>
+<th>来源</th>
+<th>配置</th>
+<th>反推每 token 容量</th>
+<th>与全量物化模型的关系</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>KV latent</td>
-<td>78 层 × (512 + 64) × 1 B</td>
-<td>43.9 KiB</td>
-<td>43.9 GiB</td>
-<td>21%</td>
+<td>SGLang 长上下文配方</td>
+<td>4×GB300，TP4，<code>mem-fraction-static 0.89</code>，1.09M 槽位</td>
+<td>约 220 KiB</td>
+<td>与 212 KiB 差 4%，支持全量物化</td>
 </tr>
 <tr>
-<td>DSA 索引集合</td>
-<td>21 个 indexer 层 × 2048 × 4 B</td>
-<td>168 KiB</td>
-<td>168 GiB</td>
-<td>79%</td>
+<td>SGLang 配方</td>
+<td>8×H200，TP8，340 544 槽位/卡</td>
+<td>约 95 KiB</td>
+<td>只容得下 KV latent + 约 50 KiB</td>
 </tr>
 <tr>
-<td>合计</td>
-<td></td>
-<td>211.9 KiB</td>
-<td>211.9 GiB</td>
-<td>100%</td>
-</tr>
-<tr>
-<td>循环额外 SWA</td>
-<td>28 层 × 128 × 576 B</td>
-<td>2.06 MB/序列</td>
-<td>与长度无关</td>
-<td>≈ 0</td>
+<td>vLLM 配方</td>
+<td>8×MI350X，DP8+EP8，每 rank 约 2.0M tokens</td>
+<td>约 80 KiB</td>
+<td>只容得下 KV latent + 约 35 KiB</td>
 </tr>
 </tbody>
 </table>
-<p>索引集合是 1M 上下文下的主项，是 KV latent 的 3.8 倍。这个结论可以用实测反推验证：SGLang 的 4×GB300 单 tray 长上下文配方靠省掉 EAGLE 才塞下 1.09M 个 KV 槽位，<code>--mem-fraction-static 0.89</code>。按 4 × 288 GB × 0.89 扣掉 780.2 GB 权重，剩 245 GB，除以 1.09M 得 220 KiB/token，与上表 212 KiB/token 相差 3.8%，在权重之外还有激活与碎片的量级上完全吻合。</p>
-<p>三点推论：</p>
+<p>（前两者用“总显存 × 利用率 − 权重”除以槽位数估算；MI350X 一项按每 rank 持有完整注意力权重与 1/8 专家、约 105 GB 计。激活、图捕获与运行时开销会占用一部分预算，所以这是上限估计。）</p>
+<p>差距说明：<strong>索引存储到底物化多少、用什么位宽、放在哪一级，是引擎实现，不是架构规定</strong>。kvcached 的社区 issue #645 直接把这一点列为开放问题：“架构发布没有说明它们的物理布局与生命周期”，并把“跨轮复用的选中位置”和“持久索引存储”区分开来。合理的猜测是 Blackwell 大显存档按全量物化吃下了 168 KiB/token，而 Hopper 与 AMD 档位用了更窄的存储（更小的下标位宽、只对部分层物化，或按需重算部分层）。</p>
+<p>不管取哪一档，三点结论成立：</p>
 <ol>
-<li><strong>循环对 1M 的成本贡献为零</strong>。它没有增加索引条数，KV 只多一个窗口，所以“加一轮几乎不加钱”这句话在 1M 档才真正成立。</li>
-<li><strong>长上下文的并发受限</strong>。单 tray 4 卡 1.09M 槽位，大约只够一个满长请求；要并发就得走多机 PD 或分层缓存。</li>
-<li><strong>索引缓存是独立的优化空间</strong>。把 2048 个下标从 4 字节压到 16 位（512K 以内）、或提高共享粒度、或走两级存储，都能直接换 1M 的吞吐，而且与循环正交。21/78 的 indexer 密度本身就是设计者手里的成本旋钮。</li>
+<li><strong>循环对 KV latent 的边际贡献是零</strong>，只多一个 128-token 窗口；但循环的“索引复用”让 top-k 集合从“每步临时产物”变成可能跨轮、跨 chunk、跨前缀缓存命中的状态，这块显存是循环与稀疏注意力叠加出来的新成本项。</li>
+<li><strong>长上下文的并发受限</strong>。4×GB300 单 tray 1.09M 槽位，大约只够一个满长请求；MI350X 单 rank 2.0M tokens，约 1.9 个并发 1M 上下文。要更多并发就得走多机 PD 或分层缓存。</li>
+<li><strong>索引缓存是弹性优化空间</strong>。位宽、共享粒度、是否物化、放 HBM 还是 host，每一样都直接换 1M 的吞吐，而且与循环正交。这是第 8 节说的“接口空白”，也是社区接下来最可能出成果的地方。</li>
 </ol>
-<h3 id="6-3-吞吐与延迟">6.3 吞吐与延迟</h3>
-<p>官方给的速度是非高峰 200 token/s、高峰 70–80 token/s，对多轮循环来说不低，靠的是结构-基础设施协同：按距离拆分的 KV cache、稀疏索引复用、核心算子融合（减少循环放大的中间读写）。第三方实测 AA 给的输出速度是 98 token/s，首个答案 token 的等待 43.94 秒。长上下文 prefill 的代价更直观：991K 输入的三针召回，4×GB300 单 tray TP4 + PCP4 的 TTFT 约 60 秒，TP8 + PCP8 约 47–49 秒。</p>
-<h2 id="7-训练侧：证据强度分三层">7. 训练侧：证据强度分三层</h2>
-<p><strong>第一层：同参数对照，最硬。</strong> 在与 750B 基座架构完全相同的 30B 模型上，参数相同、总训练算力只多约 10%，200K 长文本 SFT 后开 thinking 评测，Loop 版本在数学、科学推理、长上下文上提升最明显；GPQA-Diamond、MMLU-Pro 上平均输出长度还降了 10% 到 14%。这个实验只证明机制成立，不能当 750B 的分数。</p>
-<p><strong>第二层：厂商口径，方向可信、幅度不可核。</strong> 官方称智能水平达到 2T–3T 级，依据是内部 200 场景编程评测的胜率表：对 GLM-5.3 为 51.1% / 25.7% / 23.1%，对 Kimi K3.1 Pro 为 41.8% / 26.9% / 31.3%，对 DeepSeek-V4.1-Flash 为 36.6% / 30.2% / 33.2%。内部评测、自建对手，参考价值有限；“2T–3T 级”是厂商自我对照，没有公开基准表支撑。</p>
+<h3 id="5-3-吞吐与延迟">5.3 吞吐与延迟</h3>
+<p>官方给的速度是非高峰 200 token/s、高峰 70–80 token/s，对多轮循环来说不低，靠的是结构-基础设施协同：按距离拆分的 KV cache、稀疏索引复用、核心算子融合（减少循环放大的中间读写）。</p>
+<p>第三方与引擎侧的实测数字更具体。Artificial Analysis 给输出速度 98 token/s、首个答案 token 等待 43.94 秒。vLLM 在 GB300 上报单 agentic 会话 P90 每用户 465 token/s、高并发 512 会话下每 GPU 约 65K token/s。长上下文 prefill 的代价最直观：991K 输入的三针召回，4×GB300 单 tray TP4 + PCP4 的 TTFT 约 60 秒，2×4 GB300 的 TP8 + PCP8 约 47 秒。prefill 也是循环要付两遍的地方，第 8.1 节说这件事。</p>
+<h2 id="6-训练侧：证据强度分三层">6. 训练侧：证据强度分三层</h2>
+<p><strong>第一层：同参数对照，最硬。</strong> 在与 750B 基座架构完全相同的 30B 模型上，参数相同、总训练算力只多约 10%，200K 长文本 SFT 后开 thinking 评测，Loop 版本在数学、科学推理、长上下文上提升最明显；GPQA-Diamond、MMLU-Pro 上平均输出长度还降了 10% 到 14%。官方给出的分项是：AIME25 从 19.17 到 30.42（+11.3，输出短 2%），GPQA-Diamond 47.58 到 56.26（+8.7，短 11.7%），AA-LCR 40.33 到 47.67（+7.3，短 9.7%），MMLU-Pro 71.65 到 75.05（+3.4，短 14.9%），IFBench 50.20 到 53.47（+3.3，短 13.0%）。这个实验只证明机制成立，不能当 750B 的分数。</p>
+<p><strong>第二层：厂商口径，方向可信、幅度不可核。</strong> 官方称智能水平达到 2T–3T 级，依据是内部 200 场景编程评测的胜率表：对 GLM-5.3 为 51.1% / 25.7% / 23.1%，对 Kimi K3.1 Pro 为 41.8% / 26.9% / 31.3%，对 DeepSeek-V4.1-Flash 为 36.6% / 30.2% / 33.2%。内部评测、自建对手，参考价值有限；“2T–3T 级”是厂商自我对照，这次发布甚至没有附公开跑分表。</p>
 <p><strong>第三层：第三方指数，口径单一。</strong> Artificial Analysis 当前版本 v5.1.1 给 GLM-5.4 Max 档 37 分，同组第 4/18；每个任务用 86.9k 输出 token（同组中位数 133k），并不算啰嗦；单任务成本 6.57 美元，成本维度排 18/18；单任务耗时 14.8 分钟。此前有站点转引 v5.0.2 的 42 分（GLM-5.3 为 32 分），两个版本不能混着比。注意 AA 的输出长度统计与官方承认的“马拉松式思考”不矛盾：均值在中位数附近，重尾在难题上。</p>
-<h2 id="8-评估：三件做对的事，三个代价，三个未解">8. 评估：三件做对的事，三个代价，三个未解</h2>
+<h2 id="7-与-DeepSeek-V4-1-Flash-的对照：加深度，还是省带宽">7. 与 DeepSeek-V4.1-Flash 的对照：加深度，还是省带宽</h2>
+<p>把 GLM-5.4 和 DeepSeek-V4.1-Flash 放在一起，是因为它们几乎在同一时期给出两个相反的答案，而总参数规模惊人地接近（754B 对 552B + 196B Engram = 748B）。一个把参数全部放在主干、靠多算一遍换深度；一个把记忆拆出去、把 KV 与激活压到极致。这一节的口径：GLM-5.4 的数字来自 config 与权重，DeepSeek-V4.1-Flash 的数字来自其技术报告与社区已有的解析。</p>
+<h3 id="7-1-一张总表">7.1 一张总表</h3>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>GLM-5.4</th>
+<th>DeepSeek-V4.1-Flash</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>路线一句话</td>
+<td>同一份 28 层权重跑两遍，买深度</td>
+<td>40 层劈成编码器/解码器，KV 跨层共享 + FP4 + 拆记忆，省带宽</td>
+</tr>
+<tr>
+<td>总参 / 激活</td>
+<td>754B / 40.3B（循环折算 55.4B）</td>
+<td>552B 骨干 + 196B Engram / prefill 8B、decode 16B</td>
+</tr>
+<tr>
+<td>层结构</td>
+<td>78 层均质：26 前导 + 28 循环 × 2 + 24 收束</td>
+<td>40 层 = 20 因果编码器 + 20 解码器</td>
+</tr>
+<tr>
+<td>复用的方向</td>
+<td>时间轴：同一层第二轮读第一轮的状态</td>
+<td>空间轴：后半借前半，KV / indexer K / 索引层间共享，隐状态各算各的</td>
+</tr>
+<tr>
+<td>层间模式</td>
+<td>二元：<code>full</code> 21 层 / <code>shared</code> 57 层，无中间档</td>
+<td>三元：Full 4 / Reindex 4 / Reuse 30，另有 2 层纯滑窗</td>
+</tr>
+<tr>
+<td>索引器</td>
+<td>每 4 层 1 个 indexer，top-2048；第二轮零重算</td>
+<td>分层漏斗 16384 → 2048 → 512，只建在解码器</td>
+</tr>
+<tr>
+<td>全局 KV 份数</td>
+<td>78 层各存各的 576 维 latent</td>
+<td>全网 4 份（编码器 3 + 解码器 1），解码器 19 层读同一份</td>
+</tr>
+<tr>
+<td>KV 精度</td>
+<td>部署侧 FP8 或 NVFP4，引擎可选</td>
+<td>主 KV 为 FP4（E2M1 + 16 通道 E4M3 scale，288 B/token）</td>
+</tr>
+<tr>
+<td>每 token 全局缓存</td>
+<td>KV latent 43.9 KiB；索引 0–168 KiB（引擎实现相关）</td>
+<td>约 890 B/token，1M 上下文 &lt; 1 GiB</td>
+</tr>
+<tr>
+<td>滑窗（128）</td>
+<td>第二轮自己的 KV，随序列存在，不重放</td>
+<td>不持久化，用 Bounded Replay 重放 128 token 补齐（精确重建需 5120）</td>
+</tr>
+<tr>
+<td>记忆放在哪</td>
+<td>无独立模块，知识全在 737B 专家参数里</td>
+<td>Engram：N-gram 哈希查 196B 表，门控注入第 1、14 层，host 内存预取</td>
+</tr>
+<tr>
+<td>残差结构</td>
+<td>标准残差 + 2 个逐 token 标量门控</td>
+<td>4 流 mHC，Single-Pass 错位一层，Mega-mHC 融合核</td>
+</tr>
+<tr>
+<td>位置编码</td>
+<td>M-RoPE [8, 12, 12]，θ=8e6</td>
+<td>压缩 RoPE，θ=160000</td>
+</tr>
+<tr>
+<td>投机解码</td>
+<td>1 层 MTP（EAGLE），vLLM 侧还可挂 DFlash2</td>
+<td>DSpark：3 块草稿 + Markov 头 + 置信度调度，无 MTP</td>
+</tr>
+<tr>
+<td>面向负载</td>
+<td>泛 Coding：视觉 + 长程工具链</td>
+<td>长上下文 Agent：KV 压缩的极限</td>
+</tr>
+</tbody>
+</table>
+<h3 id="7-2-劈半与叠深：复用的不是同一种东西">7.2 劈半与叠深：复用的不是同一种东西</h3>
+<p>CED 的做法是把一个 Transformer 从中间劈开：前 20 层当因果编码器处理全部输入，后 20 层的全局 KV 不再自己算，而是由编码器最后一层的隐状态经逐层投影得到。部署配置里实际只有解码器第一个 Full 层（层 20）执行投影并写缓存，层 21–39 直接读这一份。结果是 prefill 复杂度从 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo stretchy="false">(</mo><mi>N</mi><mi>L</mi><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">O(NL)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.0278em;">O</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.109em;">N</span><span class="mord mathnormal">L</span><span class="mclose">)</span></span></span></span> 降到约 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo stretchy="false">(</mo><mi>N</mi><mi>L</mi><mi mathvariant="normal">/</mi><mn>2</mn><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">O(NL/2)</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord mathnormal" style="margin-right:0.0278em;">O</span><span class="mopen">(</span><span class="mord mathnormal" style="margin-right:0.109em;">N</span><span class="mord mathnormal">L</span><span class="mord">/2</span><span class="mclose">)</span></span></span></span>，解码器后半段几乎不增加计算就拿到了全局 KV。</p>
+<p>Loop 的做法正相反：同一批层多跑一遍，prefill 和 decode 都要多付 28 层。一个省一半，一个多付 36%。有意思的是社区里已经有人把这两件事并起来问：如果循环放在后半段（像 V4.1 这类 YOCO 结构），后面的层本来就只读前面的 KV、自己只留一个滑窗，prefill 只需对最后一个窗口跑一遍，循环几乎不增加 prefill 开销——那为什么 GLM 要循环中间层，让整段 prompt 跑两遍？那篇分析的结论是两种“复用”的目标不同。CED 让后半段 <strong>不必重算全局 KV</strong>，省的是 prefill 计算；GLM 让同一个块 <strong>在隐状态上迭代</strong>，买的是深度。代价也不同：V4.1 的全局 KV 来自同一份隐状态，解码器各层共享，等于用“层间共享一份全局 KV”换掉了“每层各自一套全局 KV”的表达自由度；GLM 付出了 prefill 两遍的算力，换来的是每个 token 的隐状态被同一组 28 层反复加工。</p>
+<p>哪边划算没有定论，但代价的形态很清楚：<strong>CED 的代价是解码器各层共享同一份全局 KV、层间注意力多样性被收窄，Loop 的代价是每 token 固定的 +36% 算力</strong>。一个在参数不变时降低单 token 成本，一个在参数不变时提高单 token 成本——这也是为什么 GLM-5.4 必须用“同价换 1.5 倍额度”和 200 token/s 的速度来说服市场。</p>
+<h3 id="7-3-Full-Reindex-Reuse：索引复用的三元设计与二元设计">7.3 Full / Reindex / Reuse：索引复用的三元设计与二元设计</h3>
+<p>DeepSeek-V4.1-Flash 的 CSA2 给每一层静态指定三种模式之一，区别只在 main KV、indexer K、Top-K 索引从哪来：</p>
+<table>
+<thead>
+<tr>
+<th>模式</th>
+<th>main KV + indexer K</th>
+<th>Top-K 索引</th>
+<th>开销</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full</td>
+<td>本层自己算</td>
+<td>全量打分，产出新索引</td>
+<td>最重</td>
+</tr>
+<tr>
+<td>Reindex</td>
+<td>复用最近 Full 层</td>
+<td>用自己的 indexer Q 对共享 K 重新打分</td>
+<td>中</td>
+</tr>
+<tr>
+<td>Reuse</td>
+<td>复用最近 Full 层</td>
+<td>复用最近产索引层的索引</td>
+<td>最轻</td>
+</tr>
+</tbody>
+</table>
+<p>全网 40 层的账是 Full 4 层、Reindex 4 层、Reuse 30 层，另有 2 层纯滑窗。Reindex 全部在解码器（24、28、32、36），配合分层漏斗：解码器首层（层 20）对全上下文做一次全量打分，同时产出自己用的 top-512 和块级候选池（至多 2048 块展开为 16384 个候选），后面 4 个 Reindex 层只在池内重打分，15 个 Reuse 层直接继承。每个 decode step 的索引账是 1 次全量打分 + 4 次池内打分 + 15 次继承。</p>
+<p>GLM-5.4 只有两档：<code>full</code>（自己的 indexer 全量打分）和 <code>shared</code>（继承最近 <code>full</code> 层的 top-k），没有 Reindex；循环区第二轮整体是第三类“循环级复用”，也是纯继承。21 个 <code>full</code> 层分布在 78 层里（26.9%），V4.1 里有打分行为的层是 8 个（20%），密度接近，但结构差别很大：</p>
+<ul>
+<li><strong>V4.1 的 Reindex 是为了把深层索引打分变成常数开销</strong>：全上下文打分只在解码器首层做一次，池内重打分是 16384 候选的常数成本。代价是多了一个中间档要维护，以及池的召回率依赖块级 max 近似。</li>
+<li><strong>GLM 没有漏斗，每 4 层就来一次全量打分</strong>。按 config 粗算：indexer 32 个 head × 128 维，每个（query, key）对 4096 次乘加；一个 <code>full</code> 层在满长请求上对 1M 个位置打分是 2 × 1M × 4096 ≈ 8.6 GFLOP，21 层合计约 180 GFLOP/token，而主干本身才约 109 GFLOP/token。因果掩码下平均到整条序列要除以 2，但尾部请求的量级摆在这里：<strong>1M 上下文下，GLM-5.4 的索引打分与主干乘加同量级，甚至更高</strong>。indexer 的 <code>wk</code>、<code>wq_b</code> 在 MXFP8 权重里是 FP8，精度上已经省了一半，但打分量没变。</li>
+<li><strong>复用省掉的是重复，不是第一次</strong>。GLM 的“索引复用”同时覆盖两件事：层间（每 4 层共享一次，57 层继承）与循环间（第二轮 28 层全部继承）。省下来的是第二遍和第二三层的重复打分，第一遍 21 次全量打分仍在。</li>
+</ul>
+<p>所以两者在索引上的取舍是：V4.1 用“池化 + 重打分”把计算压成常数，且不持久化每 token 的索引集合（每个 decode step 重新推导当前 query 的集合）；GLM 用“层间共享 + 循环复用”减少打分次数，但复用要求把选中的集合留下来（第 5.2 节那 168 KiB/token 的上界），并且没有池化，全量打分随上下文线性增长。<strong>一个把成本压在 kernel 与漏斗上，一个把成本压在缓存与算力上</strong>。</p>
+<h3 id="7-4-Engram-与参数记忆：记忆放在哪">7.4 Engram 与参数记忆：记忆放在哪</h3>
+<p>GLM 官方博客里有一句立论：“记忆型任务受益于更多参数，推理型任务受益于更多有效计算。”落到 GLM-5.4 上就是两手抓：737B 的专家参数承担记忆，循环的 28 层承担推理深度。</p>
+<p>DeepSeek-V4.1-Flash 把记忆从主干里拆了出去：196B 的 Engram 条件记忆，用 N-gram 哈希（2/3/4 阶 × 8 个哈希头）查表，查到的向量按门控注入残差流，挂在第 1 和第 14 层；表用动量更新加 Sinkhorn 平衡，推理时按确定性寻址从 host 内存后台 RDMA 预取，与第一个 Transformer 块的计算重叠。骨干只剩 552B，prefill 每 token 激活 8B、decode 16B。图像 token 不参与 n-gram，也不注入条件记忆。</p>
+<p>这是两种记忆观：GLM 认为记忆应该留在参数里、由路由按需激活（每 token 激活 25.6B 的 MoE 参数）；V4.1 认为记忆可以是一张被条件寻址的巨表，主干只需学会怎么查、怎么用。前者受限于专家参数的显存与路由质量，后者受限于哈希查找的命中率与 host 内存带宽。两者总参都在 750B 量级，但一个每 token 激活 40B，一个激活 8B——差 5 倍。</p>
+<h3 id="7-5-SWA-的两种态度：必须存，所以只存-128；不值得存，所以重放-128">7.5 SWA 的两种态度：必须存，所以只存 128；不值得存，所以重放 128</h3>
+<p>两边的滑窗窗口都是 128，但生命周期完全相反。</p>
+<p>GLM 的第二轮滑窗 KV 是循环机制的必要组件，它本来就是在第二轮前向里现算的，存下来用于本步注意力，成本 2 MiB/序列，随序列结束消失。它不需要“持久化”，因为第二轮注意力只需要最近 128 个 token 的第二轮表示——更早的位置由 Bank A 的稀疏 KV 负责。</p>
+<p>V4.1 的滑窗是每层的主注意力，V4 曾把它持久化，结果占了持久缓存一半；V4.1 判定它的生命周期短于会话，索性不存，改用 Bounded Replay：缓存命中后把最后 128 个 token 再喂过全部 40 层补出窗口；精确重建需要 40 × 128 = 5120 个 token，重放把代价降到 128 个（约为新 token 的 2.6 倍），LMSYS 实测 prefill 提速 1.56 倍、AIME 零差异。</p>
+<p>同一个 128，一边是“反正要算，顺便存着”，一边是“不值得存，重放更便宜”。这不是巧合：窗口注意力的价值本来就集中在最近的 128 个位置，两边都在这个位置上做了最省的选择。</p>
+<h3 id="7-6-两个数量级的缓存差，以及口径">7.6 两个数量级的缓存差，以及口径</h3>
+<p>把每 token 的全局缓存并排放：GLM-5.4 的 KV latent 是 43.9 KiB，加上全量物化的索引是 212 KiB；V4.1 是约 890 B。按后者算，差距是 <strong>244 倍</strong>（只算 KV latent 也有 50 倍）；1M 上下文下是 212 GiB 对不到 1 GiB。</p>
+<p>这个对比要说清口径：V4.1 的 890 B/token 是全网 4 份全局 KV 乘 FP4 的结果，索引存储没有单列进去（它的解码器每步重算并即时使用，不长期保留）；GLM 的 212 KiB 是“KV latent 全层 + 索引全量物化”的上界，实际引擎可能更窄（95 KiB 或 80 KiB）。即便取最窄的档位，差距仍在 50 倍以上。这条差距是两条路线的本质：<strong>GLM-5.4 用显存换深度，V4.1 用架构换显存</strong>。在 1M 上下文、高并发的 Agent 负载上，这个差距会直接体现在单卡能装几个请求上——4×GB300 一个 tray 装 1.09M token 槽位，对 1M 请求是 1 个，而对 890 B/token 的模型余量在三个数量级以上。</p>
+<h2 id="8-Loop-对推理基础设施出的六道题">8. Loop 对推理基础设施出的六道题</h2>
+<p>这一节把“循环”落到引擎里：哪些地方会被打破，vLLM 和 SGLang 分别怎么接，代价与限制是什么。材料来自 vLLM 2026-12-23 的 day-0 博文、SGLang cookbook、vLLM recipes 与社区 issue。</p>
+<h3 id="8-1-物理层不再是执行层：106-个逻辑槽位">8.1 物理层不再是执行层：106 个逻辑槽位</h3>
+<p>最直接的变化：权重有 78 层，前向有 106 层。所有按“层”做假设的模块都要改——流水线并行的切分层数、逐层卸载、激活检查点、CUDA Graph 的层边界、EPLB 的专家均衡。</p>
+<p>vLLM 的处理是<strong>构建期摊平</strong>：把 78 个存储层展开成 106 个执行槽位，第二轮的槽位指向第一轮同一份权重，所以权重只加载、量化、均衡一次；每个槽位只独占自己的注意力层与 KV 缓存；运行时前向就是一个遍历槽位的普通循环，唯一的额外动作是在层区入口挂一个小钩子做门控更新，top-k 复用也在构建期配好，DSA 注意力的代码原样不动。这个设计的关键词是“槽位”：循环不是模型类，是调度表。</p>
+<p>SGLang 走的是<strong>配置钩子</strong>路线：<code>glm_loop</code> 的配置钩子自动解析上下文长度、注意力后端（dsa）与页大小（64），并用 <code>--swa-full-tokens-ratio</code> 自动决定第二轮滑窗池的比例（4P prefill worker 上略高）。同样是把循环展开成逻辑层，只是暴露给用户的旋钮不同。</p>
+<p>这里有两条硬约束。第一，<strong>prefill 也要跑两遍</strong>：所有 prompt token 都要经过 106 个槽位，长上下文的 prefill 成本比同规模非循环模型高 36%，前文 991K 三针召回要 47–60 秒 TTFT 就是这种代价的体现。第二，<strong>循环区内的流水线并行会变得别扭</strong>：同一段权重要在两个时间点各算一次，PP 切分要么把循环区放在同一 stage，要么让同一 stage 被调度两次；vLLM 的专用低延迟 decode 只在 TP≥2 且没有 DP/EP/PP 时自动开启，PP 路径只能走通用解码，这本身说明循环+PP 的组合还不是优化重点。</p>
+<h3 id="8-2-两套-KV-bank-与分页器">8.2 两套 KV bank 与分页器</h3>
+<p>第二轮层要读两路 KV：第一轮的稀疏 KV（Bank A，全上下文）和自己窗口内的 KV（Bank B，128 token）。对引擎这意味着：</p>
+<ul>
+<li><strong>两个池、两套淘汰策略</strong>。Bank A 是全上下文持久池；Bank B 是滑窗池，窗口外的页要能及时释放。vLLM 把第二轮层直接登记为滑窗层，按滑窗语义管理并释放旧页；SGLang 用独立的 SWA 池加比例参数分配显存。</li>
+<li><strong>一次 softmax 的等价实现</strong>。vLLM 发两次稀疏 MLA 调用（前缀 bank 一次、窗口 bank 一次），在 512 维 latent 空间合并后再做一次上投影。这要求在 kernel 层面把“两路注意力、一次归一化”拼对，否则 softmax 的归一化常数会算错。</li>
+<li><strong>前缀缓存与分块 prefill 的三方交互</strong>。分块 prefill 时，一个 chunk 的 token 要同时产出 Bank A 与 Bank B 的内容，跨 chunk 的因果依赖要一致；前缀缓存命中时，被命中的 Bank A 可以复用，但 Bank B 只有最后 128 个 token 有意义，窗口外的不必缓存——这也是两套池要分开记账的原因。更麻烦的是<strong>位置空间的重叠</strong>：同一位置在 Bank A（第一轮表示）和 Bank B（第二轮局部表示）各有一份，索引、页表、驱逐都要能区分两者，这是单 bank 模型没有的复杂度。</li>
+</ul>
+<p>SGLang 的长上下文配方为容纳 &gt;=1M 槽位直接砍掉了 EAGLE 草稿（4×GB300 单 tray 1.09M 槽位，<code>--mem-fraction-static 0.89</code>），说明两套池 + 投机草稿的显存竞争是实打实的。</p>
+<h3 id="8-3-索引的持久化边界">8.3 索引的持久化边界</h3>
+<p>第 5.2 节已经算过：索引集合存多少、存什么位宽、生命周期多长，是架构未定、引擎各自发挥的地方。对基础设施来说，这是循环与 DSA 叠加后最不标准的一块：</p>
+<ul>
+<li><strong>选中的 top-k 位置从“每步临时产物”变成“可能跨轮的状态”</strong>。第二轮要读第一轮选出的位置；如果开前缀缓存或分块 prefill，命中/续算时这套状态还要能对齐。</li>
+<li><strong>它决定了 1M 上下文的容量与成本</strong>。全量物化 168 KiB/token，1M 就是 168 GiB；如果换更窄的存储或按需重算，省下的是显存，付出的是重复打分（第 7.3 节算过，全量打分本身很贵）。</li>
+<li><strong>社区正在这里拉扯</strong>。kvcached issue #645 专门讨论“给 GLM-5.4 的循环注意力做弹性 KV 后备”，原话是引擎负责循环执行、稀疏选择、窗口成员与逻辑 ID，适配器负责把原生存储绑到分页上；以及“要区分跨轮复用的选中位置与持久索引存储——已发布的架构没有规定它们的物理布局与生命周期”。该 issue 还提到两个引擎里早就有 loop 先例（IQuest-Coder-V1-40B-Loop-Instruct），但那是稠密全局注意力，GLM-5.4 的稀疏索引复用要单独验证。</li>
+</ul>
+<h3 id="8-4-内核碎片与图捕获">8.4 内核碎片与图捕获</h3>
+<p>循环把“每 token 的算力”放大 36%，也把“每 token 的零碎 kernel”放大 36%。对 decode 来说，步时由小 kernel 和层间通信主导，循环区多出的 28 次层边界就是多出的 28 次启动与同步。</p>
+<p>vLLM 的应对是<strong>融合边界内核</strong>：在 Blackwell、TP≥2 且无 DP/EP/PP 时，用 CuTe DSL 把每个层边界的 all-reduce、残差加、RMSNorm、下一层量化，以及循环边界上的门控更新合成一个 kernel；小 GEMM、MoE、稀疏注意力切到少 token 友好的实现；每个 kernel 只在它确实赢的 token 数上启用，上限 128 token，超过就回退通用路径。官方给出的步时收益是 1.16–1.44 倍（约 14%–31%），单会话最高 30%，16 并发时 14%。</p>
+<p>SGLang 的应对是<strong>图捕获的自动缩放</strong>：非 PP 时默认开可中断的 prefill CUDA Graph，并按 <code>chunked_prefill_size</code> 与运行请求数自动抬高 prefill / decode 的图批量上限。代价落在冷启动上：没有热缓存时，首次超过 512K token 的请求会触发一次性的 DeepGEMM 编译停顿，FlashInfer 的冷 autotune 要 5–8 分钟；官方建议在延迟敏感的流量前先发一个 <code>temperature &gt; 0</code> 的预热请求。循环放大的碎片化开销还体现在算子融合的必要性上——官方博客自己说，把循环放大的零碎开销压下去靠的是“核心算子充分融合，减少中间结果在显存里的来回读写”。</p>
+<h3 id="8-5-投机解码与循环">8.5 投机解码与循环</h3>
+<p>MTP 层（第 79 块）不在循环区内，但它要读同样的两路 KV，且 <code>index_share_for_mtp_iteration=true</code> 意味着草稿迭代之间复用索引。这带来两个连锁反应：</p>
+<ul>
+<li><strong>草稿步的索引与验证逻辑要和双 bank 一致</strong>。SGLang 只用内置草稿、且锁定 <code>--speculative-eagle-topk 1</code>（topk&gt;1 校验拒绝）；步数按拓扑分档：纯 TP 3 步，GB300 TP4/TP8 与长上下文配方 5 步，MegaMoE DP 注意力 5 步。vLLM 除原生 MTP 外还能挂 DFlash2 草稿器（每步 5 token），并强调它跨 PD 分离可用。</li>
+<li><strong>长上下文与投机解码争显存</strong>。4×GB300 的长上下文配方为 1.09M 槽位放弃 EAGLE，这是循环时代投机解码的新取舍：草稿头换来的步数节省，可能不值得它吃掉的上下文容量。</li>
+</ul>
+<h3 id="8-6-并行拓扑、PD-与确定性">8.6 并行拓扑、PD 与确定性</h3>
+<p><strong>并行</strong>：默认 4×GB300 单 tray TP4；8×B300 节点 TP8；8×MI350X DP8 + EP8。vLLM 对 DP+EP 用 DeepGEMM MegaMoE，对长上下文用 PCP×DCP 的 prefill 上下文并行，PD 分离走多机 NVLink 上的 NIXL 加 Mooncake Store 卸载。SGLang 的配方矩阵覆盖 11 种硬件、81 个配方、58 个已验证，B300/GB300 上有 4P+4D 的 PD 拓扑，路由用 dp-aware 的 cache-aware 策略，长上下文实测在 Blackwell MXFP8 上跑通 991K 活动上下文。</p>
+<p><strong>确定性</strong>：DSA 的 top-k 是数据相关的选择，浮点非确定性会放大到“选了不同的 2048 个位置”。对 RL 这种 rollout 与训练必须对齐的场景，这是致命的。SGLang 给了 <code>SGLANG_DSA_TOPK_FLASHINFER_DETERMINISTIC=1</code> 并同时指定两个 flashinfer 后端；vLLM 则把“零失配 RL”当成 day-0 的卖点：在完整 MXFP8 模型上，vLLM rollout 与 Megatron-LM（mLite）训练在 41 步 RL、1860 万生成 token 上 log-prob 逐位一致，0 个 token 有差异。循环模型每一步多一层迭代、每层多一次选择，任何一处非确定性都会被循环放大，这条“零失配”比吞吐数字更能说明适配的深度。</p>
+<p><strong>还有一个未来题：动态循环与 batch</strong>。官方承认“按 token 自适应地决定循环几次”还在探索。一旦真做了，推理侧会出现新问题：同一个 batch 里有的 token 转 1 圈、有的转 5 圈。工程上只有两条路——全按最大圈数跑，浪费算力；或每圈重新组 batch，调度复杂度陡增。两条路都意味着 CUDA Graph、融合 kernel 与投机验证逻辑要重写。这是为什么“自适应循环”短期难落地，也解释了 GLM-5.4 为什么先选固定两圈。</p>
+<h2 id="9-社区支持现状：day-0-是怎么接住的">9. 社区支持现状：day-0 是怎么接住的</h2>
+<h3 id="9-1-支持矩阵">9.1 支持矩阵</h3>
+<table>
+<thead>
+<tr>
+<th>框架 / 硬件</th>
+<th>版本或镜像</th>
+<th>关键适配</th>
+<th>状态</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Transformers</td>
+<td>≥ 5.26，权重标注 5.28.0</td>
+<td><code>GlmLoopForConditionalGeneration</code> 参考实现，<code>glm_loop</code> 文档进主线</td>
+<td>官方支持</td>
+</tr>
+<tr>
+<td>vLLM</td>
+<td>0.37.0+nightly；镜像 <code>vllm/vllm-openai:glm54</code></td>
+<td>78→106 槽位、双 bank <code>merge_attn_states</code>、融合边界内核、MTP / DFlash2、PCP×DCP、MegaMoE、NIXL + Mooncake</td>
+<td>day-0；GB300 单会话 P90 465 tok/s/用户、高并发 65K tok/s/GPU</td>
+</tr>
+<tr>
+<td>SGLang</td>
+<td>镜像 <code>lmsysorg/sglang:glm-5.4</code></td>
+<td><code>glm_loop</code> 配置钩子、dsa 后端 + page 64、SWA 池比例、内置 EAGLE 草稿、HiCache 分层缓存、HiSparse、dp-aware 路由</td>
+<td>81 配方 / 11 硬件 / 58 已验证</td>
+</tr>
+<tr>
+<td>TokenSpeed</td>
+<td>LightSeek 出品</td>
+<td>官方 README 列为四种部署框架之一</td>
+<td>可用</td>
+</tr>
+<tr>
+<td>NVIDIA</td>
+<td>Blackwell（B200/B300/GB300）</td>
+<td>MXFP8 原生、FlashInfer 稀疏 MLA、NVFP4 KV、融合 CuTe DSL</td>
+<td>默认目标平台</td>
+</tr>
+<tr>
+<td>AMD</td>
+<td>MI350X / MI355X（gfx950）</td>
+<td>AITER MXFP8 MoE 与 linear、ROCM_AITER_MLA_SPARSE、FP8 KV、DP8+EP8</td>
+<td>已验证</td>
+</tr>
+<tr>
+<td>昇腾</td>
+<td>950DT / Atlas A3 / A2</td>
+<td>vLLM Ascend / MindIE Motor，PD 预设；量化 lightning indexer、SFA/SWA 统一缓存打包</td>
+<td>分档可用，810E 仍在 bring-up</td>
+</tr>
+<tr>
+<td>Google TPU</td>
+<td>TPU7x</td>
+<td>Pallas 稀疏 MLA，2×2×2 slice 双主机</td>
+<td>有配方</td>
+</tr>
+<tr>
+<td>其他国产</td>
+<td>真武 M890 / 810E</td>
+<td>MegaMoE、HiSparse、W8A8 INT8</td>
+<td>部分验证</td>
+</tr>
+<tr>
+<td>量化变体</td>
+<td>RadixArk NVFP4 约 434 GiB、MXFP4-FP8 约 384 GiB、INT8 约 705 GiB；官方 FP8 Block-128 约 705 GiB；BF16 约 1508 GB</td>
+<td>权重放出数小时内出现</td>
+<td>社区</td>
+</tr>
+</tbody>
+</table>
+<h3 id="9-2-时间线：循环不是第一次进引擎">9.2 时间线：循环不是第一次进引擎</h3>
+<ul>
+<li><strong>11 月 23 日</strong>：GLM-5.4 发布，只开 Coding Plan 与订阅产品，API 待安全评估，权重待“安全加固”。</li>
+<li><strong>11 月 25 日</strong>：社区 issue 已经在讨论“给 GLM-5.4 的循环注意力做弹性 KV 后备”，只能按架构博客推断——因为当时权重还没放。据第三方梳理，两个引擎里此前已支持过 loop 模型（IQuest-Coder-V1-40B-Loop-Instruct，稠密全局注意力），更早还有 Nanbeige4.2（9 月，每遍各存一份 KV 的朴素做法）和 Inkling-2-Mini（跨循环共享 cache 选项，循环遍数在启动时固定）。</li>
+<li><strong>12 月 2 日</strong>：API 上线，价格与 GLM-5.3 相同。</li>
+<li><strong>12 月 22 日晚至 23 日</strong>：权重放出（MXFP8 约 780 GB，另有 BF16 约 1508 GB）。数小时内社区量化版跟上：RadixArk 的 MXFP4-FP8 体积降 45.5%，HumanEval 不变。</li>
+<li><strong>12 月 23 日</strong>：vLLM 发布 day-0 博文《GLM-5.4 on vLLM: Day-0 Support for Large Looped Model》，给出 106 槽位、双 bank 合并、融合边界内核、零失配 RL 的完整说明；同日昇腾、AMD 的配方一并列出。</li>
+<li><strong>12 月 24 日</strong>：ModelScope 侧更新 LICENSE；SGLang cookbook 的配方矩阵已到 81 个。</li>
+</ul>
+<p>所以 GLM-5.4 不是第一个 loop 模型，但是<strong>第一个 750B 级、稀疏注意力、带双 bank 的循环模型</strong>。之前的 loop 先例要么稠密、要么把圈数固定在启动参数里、要么每轮各存一份 KV；GLM-5.4 把这些空缺一次性填上了。</p>
+<h3 id="9-3-为什么能-day-0">9.3 为什么能 day-0</h3>
+<p>结构上它“对已有栈友好”：MLA、DSA、MoE、MTP 都是既有组件，循环只是调度层的展开、两个门控、第二套滑窗池——不需要新的 kernel 家族。vLLM 的原话是“现有的 DSA 稀疏注意力路径原样跑”，SGLang 的 <code>glm_loop</code> 钩子也是把配置自动解析成既有后端。昇腾侧的适配更能说明问题：它需要的是“量化 lightning indexer”和“SFA/SWA 统一缓存打包”，都是在既有算子上的组合，而非新算子族。</p>
+<p>对照一下 DeepSeek-V4.1-Flash 给 infra 出的题：它压的是 <strong>kernel 与缓存语义</strong>——FP4 主 KV（256 B E2M1 加 32 B E4M3 scale，注意力前反量化）、Mega-mHC 单核（把三 kernel 串行压到理论下界）、SWA Bounded Replay、分层索引器漏斗，还有 PD 分离时 DSpark 必须双池同开（prefill 池传给 decode 池的不止主 KV，还有 noise 槽与三个草稿块各自的 KV）。两边都在 vLLM/SGLang 上有 day-0 实现，但压力的位置不同：GLM 压调度器、分页器与图捕获，V4.1 压算子与缓存语义。前者更容易被多个引擎在一周内复制，后者更依赖特定 kernel 作者。</p>
+<h3 id="9-4-成熟度分层">9.4 成熟度分层</h3>
+<p>day-0 不等于完备。按现在的公开信息，可以把支持程度分三层：</p>
+<ol>
+<li><strong>完整优化路径</strong>：Blackwell（B200/B300/GB300）上的 TP4/TP8；MXFP8 权重 + FlashInfer 稀疏 MLA + NVFP4 KV；TP-only 的融合低延迟解码。这是唯一同时拿到 1M 上下文、最高吞吐与 DFlash2 的组合。</li>
+<li><strong>可用但有取舍</strong>：H200 的 FP8 Block-128 路线（1M 只能 256K–320K、上下文槽位更紧）；MI350X/MI355X 的 DP8+EP8（KV 只到 FP8，MTP 还需要关掉本地 argmax 归约）；昇腾 950DT/A3 的 PD 预设（分层推进，810E 仍 bring-up）；4×GB300 的长上下文配方要放弃 EAGLE 才塞得下 1.09M 槽位。</li>
+<li><strong>接口未定</strong>：索引缓存的物理布局与生命周期（kvcached #645）；流水线并行在循环区的调度；按 token 自适应循环的 batch 语义。这三项没有标准答案，也决定了下一代循环模型能不能直接复用今天的引擎。</li>
+</ol>
+<h2 id="10-评估：三件做对的事，三个代价，三个未解">10. 评估：三件做对的事，三个代价，三个未解</h2>
 <p><strong>做对的三件事</strong></p>
 <ol>
 <li><strong>改造成本而非重新训练</strong>。基座 750B 的记忆、路由、注意力全部继承，只加循环区、只多约 10% 训练算力。对已有大基座的团队，这条路线比“从头训一个循环模型”现实得多；它也解释了为什么 5.4 能在 11 月发布、12 月落权重。</li>
-<li><strong>把循环的边际成本压到可忽略</strong>。额外 KV 一个窗口、索引零开销、算子融合，三件事叠加才换来“非高峰 200 token/s”和“和 5.3 同价”。多轮循环的模型不少见，能在 750B 上做到不破坏 1M 上下文成本模型的很少。</li>
-<li><strong>用门控做架构迁移的适配层</strong>。门控不提升表达能力，它解决的是“已经训好的中间层突然要跑两遍，尺度会炸”的工程问题。这是把旧模型循环化最容易被忽略、也最可能翻车的一环。</li>
+<li><strong>把循环的边际成本压到可忽略</strong>。额外 KV 一个窗口、索引零重算、算子融合，三件事叠加才换来“非高峰 200 token/s”和“和 5.3 同价”。多轮循环的模型不少见，能在 750B 上做到不破坏 1M 上下文成本模型的很少。</li>
+<li><strong>对既有基础设施的最小侵入</strong>。循环落在调度与缓存层，注意力、MoE、MTP 内核原样复用，这是 vLLM、SGLang、TokenSpeed、昇腾、AMD 能在一周内给出可用配方的直接原因。对比 V4.1-Flash 需要的新 kernel 家族（FP4 KV 反量化、Mega-mHC、分层漏斗、重放），GLM 的改动更“薄”，也更容易被社区快速验证与复现。</li>
 </ol>
 <p><strong>三个代价</strong></p>
 <ol>
-<li><strong>+36% 的固定算力，不可按需分配</strong>。<code>loop_cycles</code> 是常量 2，简单 token 也走两遍。官方把自适应循环列为未来工作。与“按难度多采样几次”的 test-time compute 不同，这里是每 token 预付费，因此它必然比同规模非循环模型贵；AA 的成本排名 18/18 就是账单。</li>
-<li><strong>部署门槛与长上下文并发</strong>。780 GB 的 MXFP8 权重把起点抬到 4 张 Blackwell 或 8 张 MI350X；1M 槽位单 tray 只有一个满长请求的余量。对绝大多数团队，它是 API 模型，不是能自托管的东西。</li>
+<li><strong>+36% 的固定算力，且 prefill 也付</strong>。<code>loop_cycles</code> 是常量 2，简单 token 也走两遍，整段 prompt 也要走两遍。社区里那篇分析点得准：加深的是当前 token 的推理，上下文本身的表示没变深，prefill 的两遍是纯开销；对比 YOCO/CED 那类“后半段只读前半 KV”的结构，循环放在后半段几乎不增加 prefill。AA 的成本排名 18/18 就是账单。</li>
+<li><strong>部署门槛与长上下文并发</strong>。780 GB 的 MXFP8 权重把起点抬到 4 张 Blackwell 或 8 张 MI350X；1M 槽位单 tray 只有一个满长请求的余量；每 token 212 KiB 的缓存让它与“省带宽”路线在长上下文并发上差出两个数量级。</li>
 <li><strong>输出长度的重尾</strong>。官方自己承认会陷入过长的“马拉松式思考”。按输出计费的场景需要 <code>max_tokens</code> 与 <code>reasoning_effort</code> 兜底；Coding Plan 的周额度也受此影响。</li>
 </ol>
 <p><strong>三个未解</strong></p>
 <ol>
 <li><strong>循环次数与规模的双向 scaling</strong>。官方说在同时放大 loop 深度与模型大小，并研究回报如何变化。30B 上 +10% 算力的收益不能直接外推到 3 轮、4 轮或更大基座；如果回报递减，这条路线很快会撞墙。</li>
-<li><strong>按 token 的自适应循环</strong>。目前 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>β</mi></mrow><annotation encoding="application/x-tex">\beta</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0528em;">β</span></span></span></span> 只控制写入比例，不控制是否多跑一轮。若能让难 token 多循环、易 token 少循环，成本结构会变，但这需要在前向里引入路由，工程复杂度是另一个量级。</li>
-<li><strong>索引缓存能不能压下来</strong>。168 KiB/token 是 1M 的主项，与循环无关，却是 1M 能不能便宜的关键。位宽、共享粒度、分层存储都是现成方向，公开权重后可以实测不同共享策略的精度损失。</li>
+<li><strong>按 token 的自适应循环</strong>。目前 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>β</mi></mrow><annotation encoding="application/x-tex">\beta</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.8889em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.0528em;">β</span></span></span></span> 只控制写入比例，不控制是否多跑一轮。难 token 多循环、易 token 少循环是自然的下一步，但同 batch 不同圈数会把 CUDA Graph、融合 kernel、投机验证全部推倒重来，这是比模型设计更难的工程题。</li>
+<li><strong>索引这条线的成本结构</strong>。GLM 没有 DS 式的分层漏斗，1M 上下文下每 4 层一次的全量打分与主干同量级；索引缓存的物化程度又留给引擎。要么学 V4.1 加池化与 Reindex 把打分变常数，要么改位宽与共享把存储压下去，或者两者都做——这是 GLM-5.4 相对 V4.1-Flash 最明显的技术欠账，也是下一代最该看的地方。</li>
 </ol>
-<h2 id="9-给不同读者的落点">9. 给不同读者的落点</h2>
-<p><strong>用 API 的</strong>：文本参数与 5.3 一致，改模型名即可；思考强制开启，<code>clear_thinking</code> 默认变成 <code>false</code>；<code>reasoning_effort</code> 在 low / high / max 之间调输出长度；多模态用 <code>image_url</code> 内容块；务必设 <code>max_tokens</code>。</p>
-<p><strong>做推理的</strong>：三个关注点。索引缓存的位宽与共享边界决定 1M 并发；SWA bank 需要单独的池子与页大小（SGLang 用 <code>--swa-full-tokens-ratio</code> 决定其占比）；EAGLE 草稿步数与 KV 槽位在长上下文下二选一。</p>
-<p><strong>做架构的</strong>：可以抄的不是“循环”这个想法，而是让循环不涨成本的四个决定——后训练改造、门控渐进写回、双 bank 只加一个窗口、索引零重算。权重公开后有三个便宜的验证实验：统计两层门控 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub><mi mathvariant="normal">/</mi><msub><mi>β</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1 / \beta_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord">/</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 的分布是否呈“先稳后放”；把循环次数改 1 看各任务掉多少，量化循环的真实贡献；把滑窗从 128 改成 0 或 256，看长上下文退化曲线。</p>
+<h2 id="11-给不同读者的落点">11. 给不同读者的落点</h2>
+<p><strong>用 API 的</strong>：文本参数与 5.3 一致，改模型名即可；思考强制开启，<code>clear_thinking</code> 默认变成 <code>false</code>；<code>reasoning_effort</code> 在 low / high / max 之间调输出长度；多模态用 <code>image_url</code> 内容块；务必设 <code>max_tokens</code>。若负载是海量长上下文并发，V4.1-Flash 式省带宽的模型在单位成本上更有优势；若是长程推理、视觉编程，GLM-5.4 的深度更对路。</p>
+<p><strong>做推理的</strong>：五个关注点。106 个逻辑槽位的调度与图捕获；两套 KV 池的页大小与比例（SGLang 用 <code>--swa-full-tokens-ratio</code> 控制滑窗池占比）；索引缓存的物化策略（显存与重算的取舍，也是 1M 并发的决定项）；投机解码步数与槽位的二选一（4×GB300 长上下文要放弃 EAGLE）；确定性开关（RL 场景必开）。</p>
+<p><strong>做架构的</strong>：可以抄的不是“循环”这个想法，而是让循环不涨成本的四个决定——后训练改造、门控渐进写回、双 bank 只加一个窗口、索引零重算。与 V4.1-Flash 对照着看，两条路线的分水岭是<strong>每 token 的缓存预算</strong>：V4.1 把全局 KV 压到 890 B，GLM-5.4 用 212 KiB 换来了 36% 的额外算力深度。权重公开后有三个便宜的验证实验：统计两层门控 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>β</mi><mn>1</mn></msub><mi mathvariant="normal">/</mi><msub><mi>β</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\beta_1 / \beta_2</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord">/</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0528em;">β</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0528em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 的分布是否呈“先稳后放”；把循环次数改 1 看各任务掉多少，量化循环的真实贡献；把滑窗从 128 改成 0 或 256，看长上下文退化曲线。</p>
 <hr>
 <p><strong>参考</strong></p>
 <ul>
 <li>智谱技术博客《GLM-5.4: Toward Generalized Coding with Our First Loop Transformer》，2026-11-23，<a target="_blank" rel="noopener" href="http://zhipuai.cn/en/research/164">zhipuai.cn/en/research/164</a></li>
 <li>开放平台文档《GLM-5.4》与《迁移至 GLM-5.4》，<a target="_blank" rel="noopener" href="http://docs.bigmodel.cn">docs.bigmodel.cn</a></li>
 <li>ModelScope 仓库 zai-org/GLM-5.4：config.json、model.safetensors.index.json、分片头、README</li>
-<li>SGLang Cookbook《GLM-5.4》与 vLLM Recipes《zai-org/GLM-5.4》</li>
+<li>vLLM 博客《GLM-5.4 on vLLM: Day-0 Support for Large Looped Model》，2026-12-23；vLLM Recipes《zai-org/GLM-5.4》</li>
+<li>SGLang Cookbook《GLM-5.4》（81 recipes / 11 hardware / 58 verified）</li>
+<li>kvcached issue #645，《Feature request: elastic KV cache backing for GLM-5.4 loop attention in vLLM and SGLang》，2026-11-25</li>
+<li>DeepSeek-AI 技术报告《DeepSeek-V4.1-Flash: Pushing the Limits of KV Cache Compression》，2026-09；本博客《DeepSeek-V4.1-Flash 架构解析：KV Cache 压缩的极限在哪里》</li>
 <li>GLM-5-Team，《GLM-5: from Vibe Coding to Agentic Engineering》，arXiv:2602.15763</li>
 <li>Artificial Analysis，GLM-5.4 模型页（Intelligence Index v5.1.1，读取于 2026-12-24）</li>
 </ul>
@@ -709,6 +929,9 @@ x_k = x_{k-1} + \beta_k \odot (h_k - x_{k-1}),\quad k=1,2
 
     <footer class="post-footer">
           <div class="post-tags">
+              <a href="/tags/vLLM/" rel="tag"># vLLM</a>
+              <a href="/tags/DeepSeek/" rel="tag"># DeepSeek</a>
+              <a href="/tags/SGLang/" rel="tag"># SGLang</a>
               <a href="/tags/MoE/" rel="tag"># MoE</a>
               <a href="/tags/MLA/" rel="tag"># MLA</a>
               <a href="/tags/%E7%A8%80%E7%96%8F%E6%B3%A8%E6%84%8F%E5%8A%9B/" rel="tag"># 稀疏注意力</a>
@@ -716,6 +939,7 @@ x_k = x_{k-1} + \beta_k \odot (h_k - x_{k-1}),\quad k=1,2
               <a href="/tags/GLM/" rel="tag"># GLM</a>
               <a href="/tags/Loop-Transformer/" rel="tag"># Loop Transformer</a>
               <a href="/tags/%E6%9E%B6%E6%9E%84%E8%A7%A3%E6%9E%90/" rel="tag"># 架构解析</a>
+              <a href="/tags/%E6%8E%A8%E7%90%86%E5%9F%BA%E7%A1%80%E8%AE%BE%E6%96%BD/" rel="tag"># 推理基础设施</a>
           </div>
 
         
