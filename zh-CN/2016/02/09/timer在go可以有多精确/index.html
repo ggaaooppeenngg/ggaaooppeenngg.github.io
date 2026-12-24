@@ -29,7 +29,7 @@
 <meta property="og:description" content="本文主要讨论 timer heap 在 Go 中的管理，以及运行时对于时间是如何获取的问题，从而引出一个结论，我们对于 timer 的准确度可以有多大的依赖。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2016-02-08T17:58:52.000Z">
-<meta property="article:modified_time" content="2026-09-03T15:56:01.838Z">
+<meta property="article:modified_time" content="2026-12-24T10:20:52.000Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="Go">
 <meta property="article:tag" content="go">
@@ -220,7 +220,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-09-03 23:56:01" itemprop="dateModified" datetime="2026-09-03T23:56:01+08:00">2026-09-03</time>
+      <time title="修改时间：2026-12-24 18:20:52" itemprop="dateModified" datetime="2026-12-24T18:20:52+08:00">2026-12-24</time>
     </span>
 
   
@@ -260,8 +260,8 @@ Patches for i386 exist. (An example of the kind of timing differences: John Stul
 但是一般 Linux kernel 的时间中断是 100HZ, 高的也有 1000HZ 的，也就是说这个时间一般是在 10ms 或者 1ms 中断处理时更新一次。<br>
 从操作系统的角度看时间粒度大概是 ms 级别. 但是，这个只是一个基准值. 每次获取时间的时候还是会取得时钟源<br>
 的时间（时钟源有很多种 [9]，可能是硬件的计数器，也可能就是中断的 jiffy，一般是可以达到 ns）. 获取时间的精度还是能到 us 和几百 ns 之间。<br>
-因为系统调用本身还要花时间，理论上更精确的时间就不是通过这个系统调用获得了，而是需要直接用汇编指令&quot;rdtsc&quot;读 CPU 的 cycle 来得到精确时间。</p>
-<p>接下来说，获取时间的函数符号的寻找过程又涉及了 ELF 的一些内容，其实就是动态链接的过程，<a target="_blank" rel="noopener" href="http://xn--dru.so">把.so</a> 中的函数符号的地址解析到并且存入函数指针中，比如<code>__vdso_clock_gettime_sym</code>, 关于链接的内容可以阅读&quot;程序员的自我修养&quot;这本书 [4].</p>
+因为系统调用本身还要花时间，理论上更精确的时间就不是通过这个系统调用获得了，而是需要直接用汇编指令“rdtsc”读 CPU 的 cycle 来得到精确时间。</p>
+<p>接下来说，获取时间的函数符号的寻找过程又涉及了 ELF 的一些内容，其实就是动态链接的过程，<a target="_blank" rel="noopener" href="http://xn--dru.so">把.so</a> 中的函数符号的地址解析到并且存入函数指针中，比如<code>__vdso_clock_gettime_sym</code>, 关于链接的内容可以阅读“程序员的自我修养”这本书 [4].</p>
 <p>其他函数例如<code>TEXT runtime·nanotime(SB),NOSPLIT,$16</code>也是类似的过程. 这个函数就能获取时间。</p>
 <p>看完时间获取的过程，再来看看 Go 运行时的部分，瞧瞧<code>timer heap</code>是如何管理的。</p>
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line">// Package time knows the layout of this structure.</span><br><span class="line">// If this struct changes, adjust ../time/sleep.go:/runtimeTimer.</span><br><span class="line">// For GOOS=nacl, package syscall knows the layout of this structure.</span><br><span class="line">// If this struct changes, adjust ../syscall/net_nacl.go:/runtimeTimer.</span><br><span class="line">type timer struct &#123;</span><br><span class="line">        i int // heap index</span><br><span class="line"></span><br><span class="line">        // Timer wakes up at when, and then at when+period, ... (period &gt; 0 only)</span><br><span class="line">        // each time calling f(now, arg) in the timer goroutine, so f must be</span><br><span class="line">        // a well-behaved function and not block.</span><br><span class="line">        when   int64</span><br><span class="line">        period int64</span><br><span class="line">        f      func(interface&#123;&#125;, uintptr)</span><br><span class="line">        arg    interface&#123;&#125;</span><br><span class="line">        seq    uintptr</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
@@ -279,7 +279,7 @@ when 是 goroutine 被唤醒的时间，period 是唤醒的间隙，下次唤醒
 <p>timeproc 的主体就是从最小堆中取出 timer 然后回调函数，如果 period 大于 0 就把 timer 的 when 修改并且存回 heap 并调整，如果小于 0 就直接删除（对应的分别是标准库的 ticker 和 timer), 进入 OS 信号量中睡眠等待下次处理，（当然可以被 waitnote 变量唤醒）, 这样一直循环，说白了就是靠信号量的超时机制来实现了运行时的 sleep[8]. 然后当完全没有 timer 剩余的时候，G 结构表示的 goroutine 进入睡眠状态，承载 goroutine 的 M 结构所代表的 OS-thread 会寻找其它可运行的 goroutine 执行. 具体关于运行时调度的细节可以参考雨痕大叔的笔记 [7].</p>
 <p>看完这一路 case, 回到<code>addtimerLocked</code>, 当加入一个新的<code>timer</code>时，会作依次检查，也就是说最新插入的<code>timer</code>是在堆顶的话，会唤醒睡眠的 timergorountine 开始从 heap 上检查过时的<code>timer</code>并执行. 这里的唤醒和之前的睡眠是两种对应的状态<code>timers.sleeping</code>是进入了 M 的 os 信号量睡眠。<br>
 <code>timers.rescheduling</code>是进入了 G 的调度睡眠，而 M 并没有睡眠，让 G 重新进入可运行状态. 时间超时和新 timer 的加入，两者结合成为了<code>timer</code>运行时的驱动力。</p>
-<p>看完了 time 的实现，再回过头来回答文章最初的问题&quot;timer 可以有多精确&quot;, 其实和两个原因有关，一个是操作系统本身的时间粒度，一般是 us 级别的，时间基准更新是 ms 级别的，时间精度能到 us 级别，另外一个就是<code>timer</code>本身的 goroutine 的调度问题，如果运行时的负载过大或者操作系统本身的负载过大，会导致<code>timer</code>本身的 goroutine 响应不及时，导致 timer 触发并不及时，可能导致一个 20ms 的 timer 和一个 30ms 的 timer 之间像是并发的一样（这也是笔者碰到的问题，特别是一些被 cgroup 限制了的容器环境，cpu 时间分配很少的条件下）, 所以有时候我们不能过分相信 timer 的时序来保证程序的正常运行.<code>NewTimer</code>的注释也强调了&quot;NewTimer creates a new Timer that will send the current time on its channel after <strong>at least</strong> duration d.&quot;, 没有人能保证 timer 按点执行，当然如果你的间隔离谱的大的话其实就可以忽略这方面的影响了：)</p>
+<p>看完了 time 的实现，再回过头来回答文章最初的问题“timer 可以有多精确”, 其实和两个原因有关，一个是操作系统本身的时间粒度，一般是 us 级别的，时间基准更新是 ms 级别的，时间精度能到 us 级别，另外一个就是<code>timer</code>本身的 goroutine 的调度问题，如果运行时的负载过大或者操作系统本身的负载过大，会导致<code>timer</code>本身的 goroutine 响应不及时，导致 timer 触发并不及时，可能导致一个 20ms 的 timer 和一个 30ms 的 timer 之间像是并发的一样（这也是笔者碰到的问题，特别是一些被 cgroup 限制了的容器环境，cpu 时间分配很少的条件下）, 所以有时候我们不能过分相信 timer 的时序来保证程序的正常运行.<code>NewTimer</code>的注释也强调了“NewTimer creates a new Timer that will send the current time on its channel after <strong>at least</strong> duration d.”, 没有人能保证 timer 按点执行，当然如果你的间隔离谱的大的话其实就可以忽略这方面的影响了：)</p>
 <p>参考链接：</p>
 <ol>
 <li>Go Assembly <a target="_blank" rel="noopener" href="https://golang.org/doc/asm">https://golang.org/doc/asm</a></li>

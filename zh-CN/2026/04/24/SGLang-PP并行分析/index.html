@@ -29,7 +29,7 @@
 <meta property="og:description" content="Pipeline Parallelism（PP）是多卡推理中的核心技术之一。SGLang 的 PP 实现有一套独立的事件循环和调度机制，和普通的 single-batch 路径完全不同。本文将从代码出发，深入分析 SGLang 的 PP 实现。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-04-24T08:30:00.000Z">
-<meta property="article:modified_time" content="2026-09-03T15:47:57.297Z">
+<meta property="article:modified_time" content="2026-12-24T10:20:51.000Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="LLM">
 <meta property="article:tag" content="SGLang">
@@ -221,7 +221,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-09-03 23:47:57" itemprop="dateModified" datetime="2026-09-03T23:47:57+08:00">2026-09-03</time>
+      <time title="修改时间：2026-12-24 18:20:51" itemprop="dateModified" datetime="2026-12-24T18:20:51+08:00">2026-12-24</time>
     </span>
 
   
@@ -298,7 +298,7 @@
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">next_mb_id = (mb_id + <span class="number">1</span>) % <span class="variable language_">self</span>.pp_loop_size              <span class="comment"># 当前 rank 下一个要处理的 microbatch 槽位</span></span><br><span class="line">next_first_rank_mb_id = (mb_id + <span class="variable language_">self</span>.pp_size) % <span class="variable language_">self</span>.pp_loop_size  <span class="comment"># first rank 对应的&quot;下一轮&quot;槽位</span></span><br></pre></td></tr></table></figure>
 <ul>
 <li><code>next_mb_id</code>：当前 rank 下一个要处理的 microbatch 槽位（偏移 1，因为每次迭代处理一个 mb）</li>
-<li><code>next_first_rank_mb_id</code>：first rank 对应的&quot;下一轮&quot;microbatch 槽位（偏移 <code>pp_size</code>，因为流水线深度–first rank 产出的 batch 要经过 <code>pp_size</code> 个迭代才到 last rank 完成）</li>
+<li><code>next_first_rank_mb_id</code>：first rank 对应的“下一轮”microbatch 槽位（偏移 <code>pp_size</code>，因为流水线深度–first rank 产出的 batch 要经过 <code>pp_size</code> 个迭代才到 last rank 完成）</li>
 </ul>
 <p><strong>步骤与函数的对应关系</strong>：</p>
 <table>
@@ -440,7 +440,7 @@
 </tr>
 </tbody>
 </table>
-<p><strong>模式统一</strong>：每个 <code>async_send</code> 在下一轮同一类型操作之前被 commit，形成&quot;发起→（做其他事）→等待完成→再发起&quot;的流水线模式。即使 <code>pp_async_batch_depth=0</code> 没有计算-通信 overlap，这种 commit 模式仍然保证了同类型通信操作之间不会冲突。</p>
+<p><strong>模式统一</strong>：每个 <code>async_send</code> 在下一轮同一类型操作之前被 commit，形成“发起→（做其他事）→等待完成→再发起”的流水线模式。即使 <code>pp_async_batch_depth=0</code> 没有计算-通信 overlap，这种 commit 模式仍然保证了同类型通信操作之间不会冲突。</p>
 <h2 id="Microbatch：填充-Pipeline-Bubble">Microbatch：填充 Pipeline Bubble</h2>
 <h3 id="问题：Pipeline-Bubble">问题：Pipeline Bubble</h3>
 <p>PP2（2 个 stage）如果只用一个 batch，会出现大量空闲：</p>
@@ -786,13 +786,13 @@
 </tr>
 </tbody>
 </table>
-<p><strong>一句话总结</strong>：<code>_pp_commit_send_output_work_and_preprocess_output_tensors</code> 负责把 last rank 的采样结果（next_token_ids、logprobs）从 GPU 传回 rank 0，并在 rank 0 上做 GPU→CPU 拷贝和结果解包。这是 pipeline 的&quot;最后一公里&quot;–把最终输出送回给 tokenizer/rpc 层。</p>
+<p><strong>一句话总结</strong>：<code>_pp_commit_send_output_work_and_preprocess_output_tensors</code> 负责把 last rank 的采样结果（next_token_ids、logprobs）从 GPU 传回 rank 0，并在 rank 0 上做 GPU→CPU 拷贝和结果解包。这是 pipeline 的“最后一公里”–把最终输出送回给 tokenizer/rpc 层。</p>
 <p><strong><code>next_batch_result</code> 是什么</strong>：</p>
 <p><code>next_batch_result</code> 是 <code>next_mb_id</code> 槽位对应的 microbatch 的最终输出结果（<code>GenerationBatchResult</code>），包含 <code>next_token_ids</code> 等。这里的逻辑是：当前迭代处理的是 <code>mb_id</code>，但同时要处理 <code>next_mb_id</code> 槽位的结果（因为流水线的延迟，<code>next_mb_id</code> 的 batch 在之前的迭代中已经完成了 GPU forward，output 在这一轮才到达）。</p>
 <blockquote>
-<p><strong>⚠️ 注意：<code>next_mb_id</code> 不是&quot;上一个 microbatch&quot;</strong></p>
+<p><strong>⚠️ 注意：<code>next_mb_id</code> 不是“上一个 microbatch”</strong></p>
 <p><code>next_mb_id = (mb_id + 1) % pp_loop_size</code>，从当前 stage 的视角看，它是<strong>下一个要处理结果的槽位</strong>。但从<strong>前一个 PP stage</strong> 的视角看，这个槽位对应的是它们<strong>刚刚处理完、准备发给我们的下一个 microbatch</strong>。</p>
-<p>之所以叫 <code>next_mb_id</code>，是因为从前一个 stage 的角度，它是&quot;下一个要发给我们的 microbatch&quot;。不是&quot;上一个&quot;。</p>
+<p>之所以叫 <code>next_mb_id</code>，是因为从前一个 stage 的角度，它是“下一个要发给我们的 microbatch”。不是“上一个”。</p>
 <p><strong>简单记</strong>：<code>next_mb_id</code> = 从前一个 PP stage 传过来的下一个 microbatch 槽位。</p>
 </blockquote>
 <p><strong>Output 与 Proxy 的发送完全分开</strong>：</p>
@@ -992,7 +992,7 @@
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">PP0 (权威源)              PP1 (回放)</span><br><span class="line">───────────────           ─────────</span><br><span class="line">writing_check: X 完成</span><br><span class="line">emit FINALIZE(hash=X_hash) ─────→ replay FINALIZE: 标记 X 为 backuped</span><br><span class="line">（不管本地 CUDA event 是否完成）</span><br><span class="line"></span><br><span class="line">evict: 驱逐 X</span><br><span class="line">emit EVICT(hash=X_hash) ─────→ replay EVICT: 也驱逐 X</span><br><span class="line"></span><br><span class="line">evict_host: 删除 X</span><br><span class="line">emit REVOKE(hash=X_hash) ─────→ replay REVOKE: 也从 host tree 删除 X</span><br><span class="line"></span><br><span class="line">PP1 的 host tree 始终和 PP0 一致 ✅</span><br></pre></td></tr></table></figure>
 <h4 id="三个-Channel-的分工">三个 Channel 的分工</h4>
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">问题链条：</span><br><span class="line">writing_check 时机不同 → lock_ref 不同 → evictable 集合不同</span><br><span class="line">→ 驱逐不同 → host tree 结构不同 → match_prefix 不同 → crash</span><br><span class="line"></span><br><span class="line">Channel B (count sync): ────────┐</span><br><span class="line"> 限制 PP1 不超前于 PP0          │ 减小分歧窗口，</span><br><span class="line"> 减少 lock_ref 偏差             │ 但不能消除</span><br><span class="line">                                │</span><br><span class="line">逻辑时钟 + tie-breaker: ────────┤ 保证驱逐顺序在&quot;相同输入&quot;下一致</span><br><span class="line">LRU 顺序确定性                  │ 但前提是输入（evictable 集合）相同</span><br><span class="line">                                │</span><br><span class="line">Channel A (event replay): ────────┘ 根本解决：PP1 不独立决策</span><br><span class="line">PP0 的 host tree 变更直接回放到 PP1</span><br><span class="line">host tree 结构保证一致</span><br></pre></td></tr></table></figure>
-<p><strong>一句话总结</strong>：Channel B + 逻辑时钟是&quot;努力让两个 rank 独立做出相同决策&quot;，但由于异步操作的固有非确定性，无法 100% 保证。Channel A 是&quot;放弃独立决策，直接同步结果&quot;，从根本上消除分歧。</p>
+<p><strong>一句话总结</strong>：Channel B + 逻辑时钟是“努力让两个 rank 独立做出相同决策”，但由于异步操作的固有非确定性，无法 100% 保证。Channel A 是“放弃独立决策，直接同步结果”，从根本上消除分歧。</p>
 <h2 id="PP-路径的调度细节">PP 路径的调度细节</h2>
 <h3 id="get-next-batch-to-run">get_next_batch_to_run</h3>
 <p>这个调度器在 PP 路径下要考虑的东西比 normal 多得多：</p>

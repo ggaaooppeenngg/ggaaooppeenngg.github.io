@@ -31,7 +31,7 @@
 <meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig2-ladder.svg">
 <meta property="og:image" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg">
 <meta property="article:published_time" content="2026-12-17T09:20:00.000Z">
-<meta property="article:modified_time" content="2026-12-17T09:54:20.516Z">
+<meta property="article:modified_time" content="2026-12-24T10:20:51.000Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="CUDA">
 <meta property="article:tag" content="Quantization">
@@ -217,9 +217,15 @@
         <i class="far fa-calendar"></i>
       </span>
       <span class="post-meta-item-text">发表于</span>
-      
 
-      <time title="创建时间：2026-12-17 17:20:00 / 修改时间：17:54:20" itemprop="dateCreated datePublished" datetime="2026-12-17T17:20:00+08:00">2026-12-17</time>
+      <time title="创建时间：2026-12-17 17:20:00" itemprop="dateCreated datePublished" datetime="2026-12-17T17:20:00+08:00">2026-12-17</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar-check"></i>
+      </span>
+      <span class="post-meta-item-text">更新于</span>
+      <time title="修改时间：2026-12-24 18:20:51" itemprop="dateModified" datetime="2026-12-24T18:20:51+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -290,7 +296,7 @@
 <p>三点测量口径要先说明，否则数字无法比较：</p>
 <ul>
 <li><strong>槽位计时，而非端到端</strong>：一次 step 里还有 attention、通信、lm_head 等大量算子，端到端 1–2% 的变化会被噪声淹没；先用片上计时器把 MoE 槽位单独量出来，确定收益后再用 decode13 吞吐与 GSM8K 验收。</li>
-<li><strong>冷 / 暖两种台架</strong>：真实路由回放、测前清 L2，避免&quot;权重恰好在缓存里&quot;制造假收益。</li>
+<li><strong>冷 / 暖两种台架</strong>：真实路由回放、测前清 L2，避免“权重恰好在缓存里”制造假收益。</li>
 <li><strong>位精确或过质量门</strong>：每个候选先把输出与参考逐位对比；改动数值路径的，必须过 GSM8K 门限。优化不能拿质量换速度。</li>
 </ul>
 <h2 id="2-被优化的东西长什么样：flat-的五个相">2. 被优化的东西长什么样：flat 的五个相</h2>
@@ -329,7 +335,7 @@
 </table>
 <p>有了这个形状，再看优化就有了坐标：<strong>decode 时一个专家通常只有 1 行，读入一片权重只服务 1 个 token。</strong> 所以问题从来不是 FLOP 不够，而是：怎么让足够多的 CTA 常驻、怎么少做同步和搬运、以及每个权重在返回之前被多少条指令伺候。</p>
 <h2 id="3-先量上限：三个消融桩子">3. 先量上限：三个消融桩子</h2>
-<p>动手之前，先做一组&quot;作弊&quot;实验：把某些部件换成空桩，看时间能掉多少。台架口径是 bsz 56、真实路由回放、冷 / 暖两测，参照版本 <code>fc2</code> 为 <strong>253.9 / 263.4 µs</strong>：</p>
+<p>动手之前，先做一组“作弊”实验：把某些部件换成空桩，看时间能掉多少。台架口径是 bsz 56、真实路由回放、冷 / 暖两测，参照版本 <code>fc2</code> 为 <strong>253.9 / 263.4 µs</strong>：</p>
 <table>
 <thead>
 <tr>
@@ -356,7 +362,7 @@
 <td>trellis 解码算术全部桩掉</td>
 <td>227.8 / 221.6</td>
 <td><strong>−12…−17%</strong></td>
-<td>任何&quot;更便宜的解码&quot;的硬上限</td>
+<td>任何“更便宜的解码”的硬上限</td>
 </tr>
 <tr>
 <td>三桩全上</td>
@@ -374,7 +380,7 @@
 </table>
 <p>读这张表有三条结论，直接决定了优化的方向：</p>
 <ol>
-<li><strong>张量核不是限制</strong>（换 FFMA 只慢 5%）：所以&quot;把乘加搬到更快的张量核&quot;并不是主要收益来源。</li>
+<li><strong>张量核不是限制</strong>（换 FFMA 只慢 5%）：所以“把乘加搬到更快的张量核”并不是主要收益来源。</li>
 <li><strong>搬运与解码是两块大头</strong>：不做零填的拷贝值 9%，解码算术值 12–17%。</li>
 <li><strong>上限是可量化的</strong>：单看解码这一项，即使全部换掉也只能到 ~222 µs。<strong>要把 253.9 往下压，现实空间主要在这 30 µs 里</strong>（另加零填拷贝的 9%）；这既给了信心，也提前说明了后面的优化为什么会越来越难。</li>
 </ol>
@@ -394,14 +400,14 @@
 <li>每个 warp 负责整列的部分和（每线程的 K 块数是 KPS = TILEBLOCKS_K = 8），于是 <strong><code>threadblock_reduce</code>、shared 归约、列尾 warp 同步全部删掉</strong>；</li>
 <li>列尾那把跨 block 的锁保留——split-K 的各个 block 仍然要按 k 顺序汇总 fp16 部分和；</li>
 <li>寄存器预算从 64 回到 <strong>80</strong>：<code>launch_bounds(256, 3)</code> 使每个 SM 驻留 <strong>3 个 block = 24 个 warp</strong>，grid = 3 × 156 = <strong>468</strong> 个 block；</li>
-<li>一个实现坑：384 个专家比 block 里的 256 个线程多，扫 job 表时必须按 blockDim 分块扫，不能假设&quot;一个线程负责一个专家&quot;。</li>
+<li>一个实现坑：384 个专家比 block 里的 256 个线程多，扫 job 表时必须按 blockDim 分块扫，不能假设“一个线程负责一个专家”。</li>
 </ul>
 <p>结果：<strong>303.4 → 270.0 µs（对起点 −32.7%）</strong>，decode13 1098.2 tok/s，GSM8K 198/200。</p>
-<p>值得注意的一点：3 × 256 线程 = 24 个 warp，其实<strong>比 2 CTA 的 32 个 warp 更少</strong>，却更快——减少的三类同步与多出的 16 个寄存器，价值超过了少掉的 8 个 warp。这是整套优化里最反直觉、也最有用的一课：<strong>占用率不是越高越好，而是&quot;够用且同步最少、寄存器最宽裕&quot;的那个点最好。</strong></p>
+<p>值得注意的一点：3 × 256 线程 = 24 个 warp，其实<strong>比 2 CTA 的 32 个 warp 更少</strong>，却更快——减少的三类同步与多出的 16 个寄存器，价值超过了少掉的 8 个 warp。这是整套优化里最反直觉、也最有用的一课：<strong>占用率不是越高越好，而是“够用且同步最少、寄存器最宽裕”的那个点最好。</strong></p>
 <h2 id="6-优化三：剪掉分支与零填（270-0-→-262-7-µs）">6. 优化三：剪掉分支与零填（270.0 → 262.7 µs）</h2>
 <p>sub1 之后，单次发射的瓶颈开始落到更细的地方。</p>
 <p><strong>nguard：把尾部判断提出循环。</strong> 当某一维（这里是 N 方向）不是 tile 的整数倍时，最后一块只有部分有效，称为 ragged tail；原代码在每个 k-block 里都判一次，编译器因此会在每块插入一次 warp 同步。把判断提到 k 循环外、每个相只判一次，台架冷测从 277.8 降到 269.5 µs（−3.0%）。</p>
-<p><strong>fullcopy：把 16B 拷贝写成带谓词的两条 <code>cp.async</code>。</strong> 原来&quot;每线程拷一份 B、一份 A&quot;会先零填再覆盖；改成 B 以 <code>pB</code> 为条件、A 以 <code>pA = a_m &lt; rows0</code> 为条件（越界行既不写 shared、也不零填），且只对 <code>size_k</code> 为 128 倍数的 sub1 实例启用。两个档位：</p>
+<p><strong>fullcopy：把 16B 拷贝写成带谓词的两条 <code>cp.async</code>。</strong> 原来“每线程拷一份 B、一份 A”会先零填再覆盖；改成 B 以 <code>pB</code> 为条件、A 以 <code>pA = a_m &lt; rows0</code> 为条件（越界行既不写 shared、也不零填），且只对 <code>size_k</code> 为 128 倍数的 sub1 实例启用。两个档位：</p>
 <ul>
 <li><code>=1</code>：谓词条件拷贝，台架 267.3 µs；</li>
 <li><code>=2</code>：把选路在<strong>编译期</strong>定死，ragged 分支与安全指针成为死代码，台架 <strong>253.9 / 263.4 µs</strong>（暖 / 冷），引擎内 <strong>262.7 µs</strong>。</li>
@@ -463,7 +469,7 @@
 <img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig2-ladder.svg" class="" title="decode 稳态 flat 内核的收益阶梯">
 <p><strong>图 2　decode 稳态 flat 内核的收益阶梯（µs）。</strong> 逐项叠加：401.3 → 303.4（2 CTA/SM）→ 270.0（sub1）→ 262.7（fc2）→ 251.5（hid + linaddr）。琥珀虚线是解码全桩掉的上界 ~222 µs：越接近它，每一步能拿到的越少。</p>
 <h2 id="8-同一个问题，另一种形状：prefill-的-DOF">8. 同一个问题，另一种形状：prefill 的 DOF</h2>
-<p>decode 之后，prefill 是另一种算账方式：4096 个 token 把每个专家喂到平均 256 行，权重只算一遍时算术强度高三个数量级，变成算力受限；此时比&quot;延迟隐藏&quot;更重要的是<strong>每个权重被多少行复用、每次乘加有多快</strong>。</p>
+<p>decode 之后，prefill 是另一种算账方式：4096 个 token 把每个专家喂到平均 256 行，权重只算一遍时算术强度高三个数量级，变成算力受限；此时比“延迟隐藏”更重要的是<strong>每个权重被多少行复用、每次乘加有多快</strong>。</p>
 <p>DOF 于是把一层拆成 6 个 kernel：<code>k_route</code>（设备端路由与分桶）→ <code>k_gather_pairs</code>（gather + 输入旋转 + 量化成 int8，e4m3 行也可就地读取）→ gate + up（合并为一次发射，persistent CTA + 原子工作队列）→ <code>k_guad_rows</code> → down → <code>k_d_sum</code>（每个 token 的 top-k 对在寄存器里求和，不用原子加）。核心只有两条：</p>
 <ul>
 <li><strong>decode once</strong>：一个专家按至多 128 行切 job，一个 128 深的 k-slab 只加载、解码一次，解出的权重反复乘给这个 job 的全部行（flat 是 16 行一个 job，各解一遍）；</li>
@@ -477,7 +483,7 @@
 <li><strong>drafter 复用同一扩展</strong>：DSpark 草稿层的 128 专家层使用同一套内核与 <code>mcg</code> 码本，但永远走 block → flat，不碰 DOF；配套把 flat 的最大 pairs 提到 8192、最大 job 数提到 1536。<code>k = 3</code>、c256-FLy 的 DSpark 草稿配置相对朴素 draft 带来 <strong>+30.8%</strong> 的收益，已进入在役形态。</li>
 <li><strong>Python 侧按 320 行切块</strong>：块太大装不进 staging、太小调用开销上升，320 行是两者折中后的部署值。</li>
 </ul>
-<p>这些改动不碰一条指令，但它们决定&quot;内核算出来的 270 µs&quot;能不能变成端到端吞吐。</p>
+<p>这些改动不碰一条指令，但它们决定“内核算出来的 270 µs”能不能变成端到端吞吐。</p>
 <h2 id="10-为什么停在-251-5：三条同时贴近的上限">10. 为什么停在 251.5：三条同时贴近的上限</h2>
 <p>到 251.5 µs，三个瓶颈同时贴近：</p>
 <p><strong>（1）整数 / 逻辑管线吞吐（主因，约 88%）。</strong> 12-06 的微基准测出，这个架构上 LOP3、PRMT、IDP4A、IMAD、HFMA2 等整数 / 逻辑管线每周期每 SM 只能发射 <strong>约 2 条 warp 指令</strong>。把整层指令账加起来：</p>
@@ -486,9 +492,9 @@
 <li>按 2.24 GHz 折算约 <strong>222 µs</strong>，对实测 251.5 µs 就是 <strong>88%</strong>；</li>
 <li>每个 k-block 的 37 条整数指令里，<strong>16 条是位流窗口抽取、16 条是 IMAD + IDP</strong>，在 trellis 码本下都省不掉（图 3）。</li>
 </ul>
-<img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg" class="" title="每个 k-block 的 37 条整数管线指令构成与 88% 的归因">
+<img data-src="/zh-CN/2026/12/17/EXL3-moe-kernel-optimization/fig3-budget.svg" class="" title="“每个 k-block 的 37 条整数管线指令构成与 88% 的归因”">
 <p><strong>图 3　每个 k-block 的 37 条整数管线指令构成。</strong> 窗口抽取（16）与 IMAD + IDP（16）合计占 32 条；全层约 1.55 亿条整数管线指令，按每 SM 每周期 2 条折算 222 µs，已覆盖实测 251.5 µs 的 88%。</p>
-<p><strong>（2）DRAM 读放大（约 66% 峰值）。</strong> 每次发射读约 <strong>240 MB</strong> 权重（97.6 个 job × 2.46 MB/专家，lanes 640、gate <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>=</mo><mn>5120</mn></mrow><annotation encoding="application/x-tex">K=5120</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0715em;">K</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">5120</span></span></span></span> 为 40 个 k-tile，down 反过来），实测 <strong>~914 GB/s</strong>，是峰值的 <strong>66%</strong>。这也同时否定了&quot;换 4-bit 字母表&quot;：2 bit → 4 bit 会把每次发射的权重流从 240 MB 翻倍，DRAM 先爆。</p>
+<p><strong>（2）DRAM 读放大（约 66% 峰值）。</strong> 每次发射读约 <strong>240 MB</strong> 权重（97.6 个 job × 2.46 MB/专家，lanes 640、gate <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>K</mi><mo>=</mo><mn>5120</mn></mrow><annotation encoding="application/x-tex">K=5120</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0715em;">K</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:0.6444em;"></span><span class="mord">5120</span></span></span></span> 为 40 个 k-tile，down 反过来），实测 <strong>~914 GB/s</strong>，是峰值的 <strong>66%</strong>。这也同时否定了“换 4-bit 字母表”：2 bit → 4 bit 会把每次发射的权重流从 240 MB 翻倍，DRAM 先爆。</p>
 <p><strong>（3）装载延迟与屏障（骨架）。</strong> 每个 job 600 个 k-tile，每个 block 每相约 137 个 stage；每级的 rest 是 0.99 / 1.18 / 1.41 µs（SM 上三个槽位），wait 0.13–0.2 µs，gap 0.1–0.2 µs——这些是 LDSM / LDS 往返延迟与每级屏障的底。</p>
 <p>三条线同时贴近意味着：<strong>补丁级优化的空间已经只剩 ≤1% 的零头。</strong> 再要一个数量级，只能从码本本身下手——换掉 trellis 码本（重新定量，减少每个 k-block 必须执行的整数指令），并重写一个不溢出的 64 寄存器内核。这属于路线变更，不是打补丁。</p>
 <h2 id="11-判负清单：试过但不成立的方向">11. 判负清单：试过但不成立的方向</h2>
@@ -559,10 +565,10 @@
 </tr>
 </tbody>
 </table>
-<p>另有一批更小的结构变体（192 车道块、mega 块、加权分区、反向块到切片、mbarrier 环等）也都慢于基线，不再逐一列数。这张表的用法是：下次有人提出&quot;要不要试试 X&quot;，先看它是否已在这张表里。</p>
+<p>另有一批更小的结构变体（192 车道块、mega 块、加权分区、反向块到切片、mbarrier 环等）也都慢于基线，不再逐一列数。这张表的用法是：下次有人提出“要不要试试 X”，先看它是否已在这张表里。</p>
 <h2 id="12-收束：可迁移的七条经验">12. 收束：可迁移的七条经验</h2>
 <ol>
-<li><strong>先量上限，再写代码。</strong> 三个消融桩子一下午就能告诉你&quot;解码最多值 12–17%、张量核只有 5%&quot;，比盲调一周更有用。</li>
+<li><strong>先量上限，再写代码。</strong> 三个消融桩子一下午就能告诉你“解码最多值 12–17%、张量核只有 5%”，比盲调一周更有用。</li>
 <li><strong>占用率优先，但寄存器是硬通货。</strong> 24 个 warp 胜过 32 个 warp 的前提，是少了三类同步、多了 16 个寄存器。</li>
 <li><strong>删同步往往是最大的一笔。</strong> <code>sub1</code> 删掉 <code>threadblock_reduce</code>、shared 归约与列尾 warp 同步，本身就值 −32.7%。</li>
 <li><strong>编译期特化胜过运行期分支。</strong> <code>HI=false</code> 让 8 个累加寄存器成死代码，<code>fullcopy=2</code> 让 ragged 分支与安全指针消失。</li>

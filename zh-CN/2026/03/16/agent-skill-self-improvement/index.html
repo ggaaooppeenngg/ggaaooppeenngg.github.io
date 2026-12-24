@@ -29,7 +29,7 @@
 <meta property="og:description" content="不是所有目标都需要 LLM 评估。客观指标对数字负责，主观标准对评估器负责。目标定义本身在每次循环中进化。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-03-16T12:15:00.000Z">
-<meta property="article:modified_time" content="2026-09-03T15:47:57.339Z">
+<meta property="article:modified_time" content="2026-12-24T10:20:52.000Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="AI">
 <meta property="article:tag" content="Agent">
@@ -221,7 +221,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-09-03 23:47:57" itemprop="dateModified" datetime="2026-09-03T23:47:57+08:00">2026-09-03</time>
+      <time title="修改时间：2026-12-24 18:20:52" itemprop="dateModified" datetime="2026-12-24T18:20:52+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -249,14 +249,14 @@
 <hr>
 <h2 id="一、引言：为什么-Agent-Skill-需要进化？">一、引言：为什么 Agent Skill 需要进化？</h2>
 <h3 id="现状问题">现状问题</h3>
-<p>大多数 Agent Skill 是<strong>静态的</strong>——<a target="_blank" rel="noopener" href="http://SKILL.md">SKILL.md</a> 写完就固定了。遇到边界情况不会&quot;长记性&quot;，每次错误都是孤立的，无法沉淀成经验。</p>
+<p>大多数 Agent Skill 是<strong>静态的</strong>——<a target="_blank" rel="noopener" href="http://SKILL.md">SKILL.md</a> 写完就固定了。遇到边界情况不会“长记性”，每次错误都是孤立的，无法沉淀成经验。</p>
 <p>更严重的是，当 Skill 开始自我迭代时，如果没有良好的约束机制，AI 会陷入盲目试错的循环：</p>
 <blockquote>
 <p>某次下午，我让 AI 迭代优化一个 Skill 的 prompt。没有设置 token 上限，AI 开始疯狂循环：生成 → 评估 → 改进 → 再生成 → 再评估 → 再改进。每次迭代消耗约 5,000 tokens，一下午跑了 400+ 次迭代，<strong>总消耗 200 万 + tokens，额度全部用完</strong>。最终分数从 72% → 74%，改进微乎其微。</p>
 </blockquote>
 <p>这是血泪教训。</p>
 <h3 id="核心挑战">核心挑战</h3>
-<p>如何定义&quot;进步&quot;？</p>
+<p>如何定义“进步”？</p>
 <ul>
 <li>“写得更好” → 太模糊</li>
 <li>“通过测试” → 但什么测试？</li>
@@ -275,7 +275,7 @@
 </ul>
 <p><strong>局限：</strong></p>
 <ul>
-<li>❌ 难以处理模糊目标（如&quot;改善用户体验&quot;）</li>
+<li>❌ 难以处理模糊目标（如“改善用户体验”）</li>
 <li>❌ 需要预先知道正确的执行路径</li>
 </ul>
 <hr>
@@ -331,9 +331,9 @@
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line">┌─────────────────────────────────────┐</span><br><span class="line">│           Skill 系统                 │</span><br><span class="line">├─────────────────────────────────────┤</span><br><span class="line">│  1. 执行器 (Executor)                │</span><br><span class="line">│     - 完成核心任务                   │</span><br><span class="line">│     - 接收目标 → 产出结果            │</span><br><span class="line">├─────────────────────────────────────┤</span><br><span class="line">│  2. 评估器 (Judger)                  │</span><br><span class="line">│     - 客观指标：跳过，直接校验        │</span><br><span class="line">│     - 主观标准：独立 LLM 打分         │</span><br><span class="line">├─────────────────────────────────────┤</span><br><span class="line">│  3. 目标定义 (Goal Spec)             │</span><br><span class="line">│     - 指标驱动 / 标准驱动             │</span><br><span class="line">│     - 可验证的完成条件               │</span><br><span class="line">│     - 本身也可进化                   │</span><br><span class="line">└─────────────────────────────────────┘</span><br></pre></td></tr></table></figure>
 <p><strong>设计要点：</strong></p>
 <ol>
-<li><strong>执行器和评估器分离</strong> —— 避免&quot;自己评自己&quot;</li>
+<li><strong>执行器和评估器分离</strong> —— 避免“自己评自己”</li>
 <li><strong>评估器可选</strong> —— 客观指标不需要</li>
-<li><strong>目标定义可进化</strong> —— 这是&quot;会学习&quot;的关键</li>
+<li><strong>目标定义可进化</strong> —— 这是“会学习”的关键</li>
 </ol>
 <hr>
 <h2 id="五、自提升循环（四阶段）">五、自提升循环（四阶段）</h2>
@@ -366,7 +366,7 @@
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">目标：重构核心模块，覆盖率不下降</span><br><span class="line">执行：重构 + 自动运行 E2E 测试</span><br><span class="line">评估：覆盖率 84% ✅, 全部通过 ✅</span><br><span class="line">沉淀：记录&quot;重构安全模式&quot;</span><br><span class="line">改进：更新重构检查清单</span><br></pre></td></tr></table></figure>
 <hr>
 <h3 id="关键洞察">关键洞察</h3>
-<p><strong>E2E 覆盖率作为&quot;安全网&quot;的价值：</strong></p>
+<p><strong>E2E 覆盖率作为“安全网”的价值：</strong></p>
 <ol>
 <li>✅ 重构前有基线，可对比</li>
 <li>✅ 重构中有保障，回归立即发现</li>
@@ -377,17 +377,17 @@
 <li>测试用例数量从 15 → 65</li>
 <li>覆盖率从 35% → 85%</li>
 <li>测试生成从手动 → 模板 → 自动化脚本</li>
-<li><strong>目标本身也在进化</strong>：从&quot;写测试&quot;到&quot;覆盖率&gt;80%“到&quot;回归零失败”</li>
+<li><strong>目标本身也在进化</strong>：从“写测试”到“覆盖率&gt;80%”到“回归零失败”</li>
 </ul>
 <hr>
 <h2 id="七、实战案例-2：面向用户体验的-Web-开发">七、实战案例 2：面向用户体验的 Web 开发</h2>
 <h3 id="场景描述-2">场景描述</h3>
-<p>一个技能分发平台的 Web 项目，需要持续改进视觉设计和交互体验。这类任务的特点是：<strong>&quot;好&quot;的定义模糊</strong>，需要更清晰的语言描述什么是好的用户体验和视觉方案。</p>
+<p>一个技能分发平台的 Web 项目，需要持续改进视觉设计和交互体验。这类任务的特点是：<strong>“好”的定义模糊</strong>，需要更清晰的语言描述什么是好的用户体验和视觉方案。</p>
 <h3 id="初始目标（模糊）">初始目标（模糊）</h3>
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">目标：更新风格 + 运行测试</span><br></pre></td></tr></table></figure>
 <p><strong>问题：</strong></p>
 <ul>
-<li>&quot;更新风格&quot;无法验证</li>
+<li>“更新风格”无法验证</li>
 <li>测试通过率多少算合格？</li>
 <li>每次执行结果不一致</li>
 </ul>
@@ -404,11 +404,11 @@
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">1. 执行器：更新 UI 组件 → 提交代码</span><br><span class="line">2. 客观校验：测试通过率 85% ✅, 加载时间 2.1s ✅</span><br><span class="line">3. 主观评估：独立 LLM 打分 → 视觉层次 6/10 ❌</span><br><span class="line">4. 知识沉淀：记录&quot;Hero 区域对比度不足&quot;</span><br><span class="line">5. 目标进化：下次增加&quot;对比度&gt;4.5:1&quot;的具体要求</span><br></pre></td></tr></table></figure>
 <hr>
 <h3 id="为什么这类场景需要独立-LLM-评估器？">为什么这类场景需要独立 LLM 评估器？</h3>
-<p>因为&quot;设计风格&quot;、&quot;用户体验&quot;这些概念无法用单一数值衡量。但我们可以：</p>
+<p>因为“设计风格”、“用户体验”这些概念无法用单一数值衡量。但我们可以：</p>
 <ol>
 <li><strong>拆解维度</strong> —— 把模糊概念拆成可评分的子项</li>
 <li><strong>独立评估</strong> —— 用不与执行器共享上下文的 LLM 打分</li>
-<li><strong>沉淀标准</strong> —— 每次评估后更新&quot;什么是好设计&quot;的知识库</li>
+<li><strong>沉淀标准</strong> —— 每次评估后更新“什么是好设计”的知识库</li>
 </ol>
 <p>久而久之，评估器会越来越准，因为它的知识库在进化。</p>
 <hr>
@@ -428,7 +428,7 @@
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">def</span> <span class="title function_">evaluate_subjective</span>(<span class="params">result, spec</span>):</span><br><span class="line">    <span class="comment"># 使用独立的 LLM 实例（不与执行器共享上下文）</span></span><br><span class="line">    judger = LLM(role=<span class="string">&quot;独立评估员&quot;</span>)</span><br><span class="line">    score, dimensions = judger.evaluate(result, spec.dimensions)</span><br><span class="line">    <span class="keyword">return</span> &#123;</span><br><span class="line">        <span class="string">&quot;passed&quot;</span>: score &gt;= spec.threshold,</span><br><span class="line">        <span class="string">&quot;score&quot;</span>: score,</span><br><span class="line">        <span class="string">&quot;dimensions&quot;</span>: dimensions,  <span class="comment"># 各维度分项得分</span></span><br><span class="line">        <span class="string">&quot;feedback&quot;</span>: judger.feedback  <span class="comment"># 改进建议</span></span><br><span class="line">    &#125;</span><br></pre></td></tr></table></figure>
 <p><strong>为什么需要独立 LLM？</strong></p>
 <ul>
-<li>避免执行器&quot;自己评自己&quot;</li>
+<li>避免执行器“自己评自己”</li>
 <li>评估器上下文不与执行器污染</li>
 <li>评估标准可独立进化</li>
 </ul>
@@ -576,7 +576,7 @@
 <ol>
 <li>不是所有目标都需要 LLM 评估 —— 客观指标对数字负责</li>
 <li>主观标准需要独立评估器 —— 避免自己评自己</li>
-<li>目标定义本身在每次循环中进化 —— 这是&quot;会学习&quot;的关键</li>
+<li>目标定义本身在每次循环中进化 —— 这是“会学习”的关键</li>
 <li>必须设置预算和终止条件 —— 否则 Token 会失控</li>
 <li>元指令告诉 AI 如何思考 —— 不只是做什么，而是怎么做</li>
 </ol>

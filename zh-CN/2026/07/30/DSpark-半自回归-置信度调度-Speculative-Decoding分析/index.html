@@ -29,7 +29,7 @@
 <meta property="og:description" content="Speculative decoding 的 drafter 架构正在经历一次范式转移。DFlash 用 block diffusion 把 drafting 从串行变并行，实现了 6× 加速；DSpark 在此基础上补了两刀——半自回归解决并行生成的后缀衰减，置信度调度解决高并发下的验证浪费。本文围绕这两篇论文，结合源码逐行分析，澄清训练注意力结构中的常见困惑，并讨论其架构设计、核心 trade">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-07-30T09:20:00.000Z">
-<meta property="article:modified_time" content="2026-09-03T15:47:57.252Z">
+<meta property="article:modified_time" content="2026-12-24T10:20:51.000Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="LLM">
 <meta property="article:tag" content="Inference">
@@ -222,7 +222,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-09-03 23:47:57" itemprop="dateModified" datetime="2026-09-03T23:47:57+08:00">2026-09-03</time>
+      <time title="修改时间：2026-12-24 18:20:51" itemprop="dateModified" datetime="2026-12-24T18:20:51+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -254,26 +254,26 @@
 <h2 id="二、DFlash：用-Diffusion-做-Drafter">二、DFlash：用 Diffusion 做 Drafter</h2>
 <h3 id="2-1-核心思路">2.1 核心思路</h3>
 <p>DFlash 的核心 insight 很简单：<strong>目标模型知道未来</strong>。</p>
-<p>大型自回归模型的 hidden states 隐含了多个未来 token 的信息。DFlash 不让小模型从头猜，而是把目标模型的 hidden features 作为条件，让 draft 模型变成一个&quot;扩散适配器&quot;——利用目标模型的深度表征来并行预测未来 block。</p>
+<p>大型自回归模型的 hidden states 隐含了多个未来 token 的信息。DFlash 不让小模型从头猜，而是把目标模型的 hidden features 作为条件，让 draft 模型变成一个“扩散适配器”——利用目标模型的深度表征来并行预测未来 block。</p>
 <h3 id="2-2-“Diffusion”-到底在哪？">2.2 “Diffusion” 到底在哪？</h3>
 <p>DFlash 名字里有个 D，但翻遍代码你会发现一个事实：<strong>没有多步去噪，没有噪声调度，没有连续时间 SDE</strong>。所谓的 diffusion 只体现在两件事上：</p>
 <ol>
-<li><strong>Mask token 构造</strong>：待预测位置填充为 mask token，类似于 BERT 的 <code>[MASK]</code>，作为&quot;全噪&quot;起点</li>
+<li><strong>Mask token 构造</strong>：待预测位置填充为 mask token，类似于 BERT 的 <code>[MASK]</code>，作为“全噪”起点</li>
 <li><strong>双向注意力</strong>（<code>is_causal=False</code>）：block 内 token 互相可见，一次 forward 出所有位置</li>
 </ol>
 <p>就这两点，没有迭代去噪。标准 block diffusion（Arriola et al., 2025）还有多步迭代，DFlash 把它压成了<strong>单步</strong>。传承链条是这样的：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">连续扩散 (LLaDA)  -&gt;  Block 级离散扩散 (BlockDiff)  -&gt;  单步 mask-predict (DFlash)</span><br><span class="line">    高斯噪声              多步迭代去噪               一步出结果</span><br><span class="line">    连续时间 SDE          离散 mask token            BERT-style</span><br></pre></td></tr></table></figure>
-<p>每一步都在往&quot;更像自回归、更不像 diffusion&quot;的方向走。DFlash 到了极致——名字叫 diffusion，实质是 parallel mask prediction。论文用 “diffusion” 这个词主要是学术传承定位，不是方法描述。</p>
-<p>那 mask token 的作用是什么？模型需要知道<strong>哪些位置是待预测的，哪些是已知信息</strong>。如果不用 mask token，直接放随机 embedding 进去，模型会把这些位置当成已知输入去做 attention。Mask token 是一个学习到的&quot;我不知道&quot;信号，跟 BERT 的 <code>[MASK]</code> 一回事。</p>
+<p>每一步都在往“更像自回归、更不像 diffusion”的方向走。DFlash 到了极致——名字叫 diffusion，实质是 parallel mask prediction。论文用 “diffusion” 这个词主要是学术传承定位，不是方法描述。</p>
+<p>那 mask token 的作用是什么？模型需要知道<strong>哪些位置是待预测的，哪些是已知信息</strong>。如果不用 mask token，直接放随机 embedding 进去，模型会把这些位置当成已知输入去做 attention。Mask token 是一个学习到的“我不知道”信号，跟 BERT 的 <code>[MASK]</code> 一回事。</p>
 <h3 id="2-3-KV-Injection：不是输入融合，是每层注入">2.3 KV Injection：不是输入融合，是每层注入</h3>
 <p>Eagle3 也用目标模型的 hidden features，但只在输入层融合，随着 draft 模型变深，目标信息逐渐稀释。DFlash 采用了完全不同的策略：</p>
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line">目标模型 hidden states (5层)</span><br><span class="line">    │</span><br><span class="line">    │  concat + 线性投影 W_c (5*hidden -&gt; hidden)</span><br><span class="line">    ▼</span><br><span class="line">H_ctx = RMSNorm(W_c [H(l1); ...; H(l5)])  ← 压缩后的上下文特征</span><br><span class="line">    │</span><br><span class="line">    │  注入到 draft 模型每一层的 KV cache</span><br><span class="line">    ▼</span><br><span class="line">Draft Layer 1:  K = [W^K · H_ctx; W^K · H_d]  ← 目标特征 + draft 特征拼接</span><br><span class="line">                 V = [W^V · H_ctx; W^V · H_d]</span><br><span class="line">    │</span><br><span class="line">Draft Layer 2:  同上（H_ctx 共享）</span><br><span class="line">    │</span><br><span class="line">    ...</span><br><span class="line">    │</span><br><span class="line">Draft Layer 5:  同上</span><br></pre></td></tr></table></figure>
-<p>关键区别：目标特征<strong>作为额外的 KV entry</strong> 直接注入每一层，而不是经过 draft 模型的 Q projection、output projection 和 FFN。这意味着目标信息在每一层都是&quot;常驻&quot;的，不会因深度而稀释。</p>
+<p>关键区别：目标特征<strong>作为额外的 KV entry</strong> 直接注入每一层，而不是经过 draft 模型的 Q projection、output projection 和 FFN。这意味着目标信息在每一层都是“常驻”的，不会因深度而稀释。</p>
 <p>从源码看（<code>dflash/model.py</code>），KV 注入的实现极其直接：</p>
 <figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 每个 draft decoder 层的 attention 中</span></span><br><span class="line">k_ctx = <span class="variable language_">self</span>.k_proj(target_hidden)    <span class="comment"># KV 注入：target context</span></span><br><span class="line">k_noise = <span class="variable language_">self</span>.k_proj(hidden_states)  <span class="comment"># draft 自身的 K/V</span></span><br><span class="line">k = torch.cat([k_ctx, k_noise], dim=<span class="number">1</span>)  <span class="comment"># 拼接 K</span></span><br><span class="line">v = torch.cat([v_ctx, v_noise], dim=<span class="number">1</span>)  <span class="comment"># 拼接 V</span></span><br><span class="line"><span class="comment"># is_causal = False ← 双向注意力，block 内 token 互相可见</span></span><br></pre></td></tr></table></figure>
 <p>所有层共享同一份 <code>target_hidden</code>（经 <code>fc</code> + <code>RMSNorm</code> 投影后），且 attention 设为 <code>is_causal=False</code>——block 内 token 双向可见，这是并行扩散生成的必要条件。</p>
 <blockquote>
-<p><strong>一句话总结</strong>：KV injection 把目标模型的 hidden features 变成 draft 模型每一层的&quot;持久上下文&quot;，让深层 draft 模型也能充分利用目标模型的信息。</p>
+<p><strong>一句话总结</strong>：KV injection 把目标模型的 hidden features 变成 draft 模型每一层的“持久上下文”，让深层 draft 模型也能充分利用目标模型的信息。</p>
 </blockquote>
 <h3 id="2-4-共享-Embedding-和-LM-Head：设计意图">2.4 共享 Embedding 和 LM Head：设计意图</h3>
 <p>在深入推理和训练流程之前，需要先澄清一个贯穿两篇论文的基础设计：<strong>共享 embedding 和 LM head</strong>。</p>
@@ -281,14 +281,14 @@
 <blockquote>
 <p><em>“To improve training efficiency, the draft model shares the token embedding layer and language modeling head with the target model and keeps them frozen during training. Only the draft Transformer layers are updated. This design reduces the number of trainable parameters and encourages the draft model to function as a <strong>lightweight diffusion adapter</strong> tightly aligned with the target model’s representation space.”</em></p>
 </blockquote>
-<p>这里的&quot;target model&quot;就是<strong>你想加速的那个大模型</strong>——最终产出正确 token 的 LLM（如 Qwen3-4B、DeepSeek-V4）。<code>target.lm_head</code> 不是什么特殊构造，它就是目标模型自带的最后一个线性层——把 hidden state 映射到词汇表 logits 的那一层。</p>
+<p>这里的“target model”就是<strong>你想加速的那个大模型</strong>——最终产出正确 token 的 LLM（如 Qwen3-4B、DeepSeek-V4）。<code>target.lm_head</code> 不是什么特殊构造，它就是目标模型自带的最后一个线性层——把 hidden state 映射到词汇表 logits 的那一层。</p>
 <p>以 Qwen3-4B 为例：</p>
 <ul>
 <li><code>embed_tokens</code>：<code>vocab_size(151936) × hidden_size(2560)</code> ≈ 390M 参数</li>
 <li><code>lm_head</code>：<code>hidden_size(2560) × vocab_size(151936)</code> ≈ 390M 参数</li>
 <li>两者合计占 Qwen3-4B 总参数(4B)的约 20%</li>
 </ul>
-<p>关键词是 <strong>“lightweight diffusion adapter”</strong>——共享 + 冻结 embed/lm_head 的本质目的不是省参数，而是<strong>强制 draft 模型在目标模型的表征空间内工作</strong>。<code>embed_tokens</code> 决定输入空间，<code>lm_head</code> 决定输出空间，两者都锁定后，draft 模型只能学习&quot;如何把目标模型的 hidden states 转换成未来 token 的预测&quot;，而不能自己学一套独立的表征。这正是 KV injection 设计的配套——KV injection 让目标模型的信息每层注入，共享 embed/lm_head 让 draft 的输入输出空间与目标对齐，两者合在一起确保 draft 是一个纯粹的&quot;适配器&quot;而非独立模型。</p>
+<p>关键词是 <strong>“lightweight diffusion adapter”</strong>——共享 + 冻结 embed/lm_head 的本质目的不是省参数，而是<strong>强制 draft 模型在目标模型的表征空间内工作</strong>。<code>embed_tokens</code> 决定输入空间，<code>lm_head</code> 决定输出空间，两者都锁定后，draft 模型只能学习“如何把目标模型的 hidden states 转换成未来 token 的预测”，而不能自己学一套独立的表征。这正是 KV injection 设计的配套——KV injection 让目标模型的信息每层注入，共享 embed/lm_head 让 draft 的输入输出空间与目标对齐，两者合在一起确保 draft 是一个纯粹的“适配器”而非独立模型。</p>
 <p><strong>两份源码的共享方式不同</strong>：</p>
 <ul>
 <li>
@@ -313,7 +313,7 @@
 <p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>T</mi><mtext>draft</mtext><mtext>DFlash</mtext></msubsup><mo>=</mo><msub><mi>t</mi><mtext>parallel</mtext></msub><mspace width="1em"/><mo stretchy="false">(</mo><mtext>与 </mtext><mi>γ</mi><mtext> 无关</mtext><mo stretchy="false">)</mo></mrow><annotation encoding="application/x-tex">T_{\text{draft}}^{\text{DFlash}} = t_{\text{parallel}} \quad (\text{与 } \gamma \text{ 无关})
 </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:1.1461em;vertical-align:-0.247em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">T</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">draft</span></span></span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">DFlash</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:1.0361em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal">t</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">parallel</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:1em;"></span><span class="mopen">(</span><span class="mord text"><span class="mord cjk_fallback">与</span><span class="mord"> </span></span><span class="mord mathnormal" style="margin-right:0.0556em;">γ</span><span class="mord text"><span class="mord"> </span><span class="mord cjk_fallback">无关</span></span><span class="mclose">)</span></span></span></span></span></p>
 <p>这意味着 draft 模型可以用更深的架构（5 层 vs Eagle3 的 1 层），而不会让 drafting 延迟失控。实验显示，5 层 DFlash 生成 16 个 token 的延迟，低于 1 层 Eagle3 生成 8 个 token 的延迟。</p>
-<p>需要注意的是，历史 context 的 KV cache 仍然是 <strong>causal</strong> 的。目标模型的 forward pass 是标准 causal attention，产出的 hidden states 已经编码了&quot;只能看前面&quot;的因果历史。DFlash 通过 KV injection 把这些 hidden states 注入到 draft 模型，所以 draft block 整体的 attention pattern 是：</p>
+<p>需要注意的是，历史 context 的 KV cache 仍然是 <strong>causal</strong> 的。目标模型的 forward pass 是标准 causal attention，产出的 hidden states 已经编码了“只能看前面”的因果历史。DFlash 通过 KV injection 把这些 hidden states 注入到 draft 模型，所以 draft block 整体的 attention pattern 是：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">[历史 context（causal，来自目标模型 KV 注入）]  [draft block（bidirectional）]</span><br><span class="line">                                                  ↓</span><br><span class="line">                                         mask tokens 互相可见</span><br><span class="line">                                         但都只能看到历史 context</span><br><span class="line">                                         看不到&quot;未来&quot;</span><br></pre></td></tr></table></figure>
 <h3 id="2-7-训练设计">2.7 训练设计</h3>
 <p>DFlash 的训练 recipe 未开源。以下分析基于 DSpark 论文和 DeepSpec 仓库源码，两者的训练设计在 backbone 层面一致（KV injection、共享 embed/lm_head、anchor sampling 等核心机制相同），DSpark 额外增加了 Markov head 和 confidence head 的训练。</p>
@@ -333,7 +333,7 @@
 <p>PyTorch 2.5+ 的 <code>flex_attention</code> API 提供了解法：用函数描述注意力模式，而不是构造稠密矩阵。</p>
 <p><strong>流程</strong>：</p>
 <ol>
-<li>提供一个 <code>mask_mod(b, h, q_idx, kv_idx) -&gt; bool</code> 函数，告诉它&quot;query 位置 q 能不能看到 key 位置 k&quot;</li>
+<li>提供一个 <code>mask_mod(b, h, q_idx, kv_idx) -&gt; bool</code> 函数，告诉它“query 位置 q 能不能看到 key 位置 k”</li>
 <li><code>create_block_mask()</code> 把这个函数<strong>编译成块稀疏格式</strong>——把整个矩阵切成小块（比如 128×128），只保留含 True 的块</li>
 <li>实际 attention 计算时<strong>跳过全 False 的块</strong>，只算有内容的块</li>
 </ol>
@@ -347,7 +347,7 @@
 </ol>
 <p>这两条规则产生了注意力矩阵中的阶梯（staircase）结构。</p>
 <h4 id="2-7-5-Invisible-Tokens：到底是什么">2.7.5 Invisible Tokens：到底是什么</h4>
-<p>论文训练图中的&quot;白色 = invisible tokens&quot;让人困惑。Invisible tokens 分两类：</p>
+<p>论文训练图中的“白色 = invisible tokens”让人困惑。Invisible tokens 分两类：</p>
 <table>
 <thead>
 <tr>
@@ -379,15 +379,15 @@
 </ul>
 <p>蓝色（可见 context）形成一个<strong>阶梯</strong>。阶梯的每一级台阶在 anchor 位置（2、4、6），是单个 token 的位置。</p>
 <p><strong>为什么 context 看起来也按 block 切了？</strong></p>
-<p>这是视觉错觉。两个相邻 anchor 之间的 context 段（比如 <code>[c2, c3]</code>）对 B0 不可见、对 B1 和 B2 可见，在图里看起来像一个&quot;块&quot;。但<strong>边界是随机 anchor 的 token 位置</strong>，不是固定的 block 边界。如果 anchor 随机采到位置 1、4、9，分段就完全不同。</p>
+<p>这是视觉错觉。两个相邻 anchor 之间的 context 段（比如 <code>[c2, c3]</code>）对 B0 不可见、对 B1 和 B2 可见，在图里看起来像一个“块”。但<strong>边界是随机 anchor 的 token 位置</strong>，不是固定的 block 边界。如果 anchor 随机采到位置 1、4、9，分段就完全不同。</p>
 <p><strong>为什么 anchor 之后的不看？</strong></p>
-<p>训练时虽然完整序列都在手里，但必须用 mask 模拟推理条件。推理时 draft 模型只能看到 anchor 之前的 token（因为后面的还没生成），所以训练时也必须只让它看 <code>[0, anchor_pos)</code>。这和标准自回归训练的 causal mask 完全同理——你有完整序列，但人为限制可见性防止作弊，只是这里&quot;未来&quot;的定义从&quot;当前位置之后&quot;变成了&quot;anchor 位置之后&quot;。</p>
+<p>训练时虽然完整序列都在手里，但必须用 mask 模拟推理条件。推理时 draft 模型只能看到 anchor 之前的 token（因为后面的还没生成），所以训练时也必须只让它看 <code>[0, anchor_pos)</code>。这和标准自回归训练的 causal mask 完全同理——你有完整序列，但人为限制可见性防止作弊，只是这里“未来”的定义从“当前位置之后”变成了“anchor 位置之后”。</p>
 <p><strong>每个 block 内所有 token 共享同一个 <code>anchor_pos</code></strong>，所以它们看到的 context 前缀完全一样。在注意力矩阵里，这表现为同一 block 的所有行在 context 区域的可见性模式完全一致——画出来就是一个矩形块，视觉上像是 context 也按 block 对齐了。但决定可见/不可见边界的是 <code>anchor_pos</code> 这一个整数，是 token 级别的。</p>
 <h4 id="2-7-6-KV-Injection-在训练中的结构">2.7.6 KV Injection 在训练中的结构</h4>
 <p>训练时的 KV injection 和推理时<strong>完全一致</strong>——目标模型的 hidden states 经过 <code>fc(5×hidden → hidden) + RMSNorm</code> 投影后，作为额外的 K/V entry 注入到 draft 模型每一层：</p>
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">每层 attention 的 K/V 拼接：</span><br><span class="line">  K = [k_proj(target_hidden) ; k_proj(draft_hidden)]   ← 两部分拼接</span><br><span class="line">  V = [v_proj(target_hidden) ; v_proj(draft_hidden)]</span><br></pre></td></tr></table></figure>
 <p>目标特征<strong>绕过</strong> Q projection、output projection、FFN，直接作为 KV entry 进入 attention。所有层共享同一份投影后的 target_hidden。</p>
-<p>这里的&quot;KV&quot;不是推理时增量生成的 KV cache，而是指 <strong>KV injection</strong> 的结构——目标模型的 hidden states 作为&quot;常驻 KV&quot;注入每一层。</p>
+<p>这里的“KV”不是推理时增量生成的 KV cache，而是指 <strong>KV injection</strong> 的结构——目标模型的 hidden states 作为“常驻 KV”注入每一层。</p>
 <h4 id="2-7-7-指数衰减位置加权">2.7.7 指数衰减位置加权</h4>
 <p class="katex-block "><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>w</mi><mi>k</mi></msub><mo>=</mo><mi>exp</mi><mo>⁡</mo><mrow><mo fence="true">(</mo><mo>−</mo><mfrac><mrow><mi>k</mi><mo>−</mo><mn>1</mn></mrow><mi>γ</mi></mfrac><mo fence="true">)</mo></mrow></mrow><annotation encoding="application/x-tex">w_k = \exp\left(-\frac{k-1}{\gamma}\right)
 </annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="base"><span class="strut" style="height:2.4em;vertical-align:-0.95em;"></span><span class="mop">exp</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="minner"><span class="mopen delimcenter" style="top:0em;"><span class="delimsizing size3">(</span></span><span class="mord">−</span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3714em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0556em;">γ</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">−</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.8804em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mclose delimcenter" style="top:0em;"><span class="delimsizing size3">)</span></span></span></span></span></span></span></p>
@@ -494,7 +494,7 @@
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">训练（teacher-forced，并行）:</span><br><span class="line">  位置1: bias = W_1[anchor] · W_2        ← 用 ground truth 的 anchor</span><br><span class="line">  位置2: bias = W_1[gt_token_1] · W_2    ← 用 ground truth 的 token_1</span><br><span class="line">  位置3: bias = W_1[gt_token_2] · W_2    ← 用 ground truth 的 token_2</span><br><span class="line">  所有位置一次 forward 算完</span><br></pre></td></tr></table></figure>
 <p><strong>推理时必须逐 token 串行</strong>，因为位置 k 的 bias 依赖位置 k-1 实际采样出来的 token，不是 ground truth：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">推理（autoregressive，串行）:</span><br><span class="line">  位置1: bias = W_1[anchor] · W_2</span><br><span class="line">         采样 x_1 ~ softmax(U_1 + bias)   ← 这步必须先完成</span><br><span class="line">  位置2: bias = W_1[x_1] · W_2           ← 用上一步采样的 x_1</span><br><span class="line">         采样 x_2 ~ softmax(U_2 + bias)</span><br><span class="line">  ...</span><br></pre></td></tr></table></figure>
-<p>因为每步只是一个 embedding 查表 + 低秩矩阵乘，非常轻量，在 batch size 128 的生产环境下延迟开销只有 ~1%。这也是 DSpark 叫&quot;半自回归&quot;的原因——backbone 是并行的，串行 head 是自回归的。</p>
+<p>因为每步只是一个 embedding 查表 + 低秩矩阵乘，非常轻量，在 batch size 128 的生产环境下延迟开销只有 ~1%。这也是 DSpark 叫“半自回归”的原因——backbone 是并行的，串行 head 是自回归的。</p>
 <blockquote>
 <p><strong>一句话总结</strong>：半自回归 = 并行 backbone 出 base logits + 轻量串行 head 加条件 bias，用 1% 的延迟代价换来 16-18% 的接受长度提升。</p>
 </blockquote>
@@ -584,7 +584,7 @@
 </table>
 <p>核心矛盾：验证更多 token 能提高单个请求的 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>τ</mi></mrow><annotation encoding="application/x-tex">\tau</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span></span></span></span>，但增大 batch <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi></mrow><annotation encoding="application/x-tex">B</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.0502em;">B</span></span></span></span> 会拉低所有人的 SPS。调度器在两者之间找全局最优——低负载时 SPS “便宜”，多验证划算；高负载时 SPS “贵”，省着用 batch 容量更重要。这和日常生活中的资源分配同理：空闲时精雕细琢，繁忙时抓大放小。</p>
 <blockquote>
-<p><strong>一句话总结</strong>：置信度调度把&quot;验证多少&quot;从静态配置变成动态优化问题——根据每个请求的 draft 质量和当前系统负载，全局分配验证算力。</p>
+<p><strong>一句话总结</strong>：置信度调度把“验证多少”从静态配置变成动态优化问题——根据每个请求的 draft 质量和当前系统负载，全局分配验证算力。</p>
 </blockquote>
 <h3 id="3-5-训练目标">3.5 训练目标</h3>
 <p>DSpark 的 loss 三项加权和：</p>
@@ -668,7 +668,7 @@
 <h3 id="4-2-异步调度：解决-ZOS-冲突">4.2 异步调度：解决 ZOS 冲突</h3>
 <p>算法 1 的同步版本与生产系统的 Zero-Overhead Scheduling (ZOS) 冲突——ZOS 需要在当前 step 完成前知道下一步的 batch size。DSpark 的解法是<strong>用两步前的 confidence 预测来确定当前步的截断长度</strong>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">Step N-2:  生成 draft + confidence</span><br><span class="line">Step N-1:  用 N-2 的 confidence 确定截断 → 验证</span><br><span class="line">Step N:    用 N-1 的 confidence 确定截断 → 验证</span><br><span class="line">            ↑ 同时生成新 draft + confidence（供 N+1 使用）</span><br></pre></td></tr></table></figure>
-<p>这引入了轻微的时间偏差，但选择机制是 rank-preserving 的——最自信的 draft token 总是优先验证。更重要的是，异步设计形成了一道&quot;因果屏障&quot;：截断决策只依赖历史信息，不会泄露未来 token，保证了 lossless guarantee。</p>
+<p>这引入了轻微的时间偏差，但选择机制是 rank-preserving 的——最自信的 draft token 总是优先验证。更重要的是，异步设计形成了一道“因果屏障”：截断决策只依赖历史信息，不会泄露未来 token，保证了 lossless guarantee。</p>
 <h3 id="4-3-生产性能">4.3 生产性能</h3>
 <table>
 <thead>
@@ -760,14 +760,14 @@
 </tr>
 </tbody>
 </table>
-<p>DSpark 不是对 DFlash 的替代，而是增量改进。DFlash 解决了&quot;能不能用 diffusion 做 drafter&quot;的问题，DSpark 解决了&quot;用得好不好&quot;的问题。两者共享 KV injection 条件化、共享 embedding/LM head、位置加权 loss 等核心设计。</p>
+<p>DSpark 不是对 DFlash 的替代，而是增量改进。DFlash 解决了“能不能用 diffusion 做 drafter”的问题，DSpark 解决了“用得好不好”的问题。两者共享 KV injection 条件化、共享 embedding/LM head、位置加权 loss 等核心设计。</p>
 <hr>
 <h2 id="六、可迁移的启示">六、可迁移的启示</h2>
-<p><strong>1. &quot;目标模型知道未来&quot;是一个深刻的观察。</strong> 大模型的 hidden states 隐含了远超 next-token 的信息。DFlash 的 KV injection 和 DSpark 的串行 head 都在利用这一点——draft 模型不需要从头推理，只需要&quot;解读&quot;目标模型已经知道的东西。</p>
-<p><strong>2. 并行 vs 自回归不是二选一。</strong> DSpark 的半自回归架构证明，用并行 backbone 做&quot;重活&quot;+ 串行 head 做&quot;精修&quot;，可以在 1% 延迟代价下获得 16-18% 的质量提升。这个思路在更广泛的 LLM 加速领域也适用——不要追求纯并行或纯串行，找正确的分割点。</p>
+<p><strong>1. “目标模型知道未来”是一个深刻的观察。</strong> 大模型的 hidden states 隐含了远超 next-token 的信息。DFlash 的 KV injection 和 DSpark 的串行 head 都在利用这一点——draft 模型不需要从头推理，只需要“解读”目标模型已经知道的东西。</p>
+<p><strong>2. 并行 vs 自回归不是二选一。</strong> DSpark 的半自回归架构证明，用并行 backbone 做“重活”+ 串行 head 做“精修”，可以在 1% 延迟代价下获得 16-18% 的质量提升。这个思路在更广泛的 LLM 加速领域也适用——不要追求纯并行或纯串行，找正确的分割点。</p>
 <p><strong>3. Speculative decoding 是系统问题，不只是算法问题。</strong> DSpark 的置信度调度把验证长度从算法参数变成系统调度参数，在真实流量下实现了负载感知的自适应。这提醒我们：脱离部署环境谈 drafter 架构是不完整的。</p>
 <p><strong>4. 位置 1 的杠杆最大。</strong> 在 prefix-matching 机制下，位置 1 的接受率对整体 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>τ</mi></mrow><annotation encoding="application/x-tex">\tau</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height:0.4306em;"></span><span class="mord mathnormal" style="margin-right:0.1132em;">τ</span></span></span></span> 的影响远大于后续位置。这意味着 draft 模型的架构选择应该优先考虑位置 1 的容量，而非后续位置的依赖建模——这正好是并行 drafter 的天然优势。</p>
-<p><strong>5. 共享 embed/lm_head 不是省参数，是锁定表征空间。</strong> 冻结 embed 和 lm_head 后，draft 模型被强制在目标模型的表征空间内工作，成为纯粹的&quot;适配器&quot;。这是 KV injection 的配套设计——前者保证空间对齐，后者保证信息每层注入。</p>
+<p><strong>5. 共享 embed/lm_head 不是省参数，是锁定表征空间。</strong> 冻结 embed 和 lm_head 后，draft 模型被强制在目标模型的表征空间内工作，成为纯粹的“适配器”。这是 KV injection 的配套设计——前者保证空间对齐，后者保证信息每层注入。</p>
 <hr>
 <p><strong>参考</strong>：</p>
 <ul>
