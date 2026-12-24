@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+<meta name="theme-color" content="#222"><meta name="generator" content="Hexo 7.3.0">
+
+  <link rel="apple-touch-icon" sizes="180x180" href="/images/apple-touch-icon-next.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32x32-next.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/images/favicon-16x16-next.png">
+  <link rel="mask-icon" href="/images/logo.svg" color="#222">
+  <meta name="google-site-verification" content="_85tctgPWrqH2EPVuuD5IT6KE-tW8nH0hTISJDMnShg">
+  <meta name="baidu-site-verification" content="bb16c5b1fd3302c18e0015bef11eea42">
+
+<link rel="stylesheet" href="/css/main.css">
+
+
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css" integrity="sha256-dABdfBfUoC8vJUBOwGVdm8L9qlMWaHTIfXt+7GnZCIo=" crossorigin="anonymous">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.css" integrity="sha256-gkQVf8UKZgQ0HyuxL/VnacadJ+D2Kox2TCEBuNQg5+w=" crossorigin="anonymous">
+
+<script class="next-config" data-name="main" type="application/json">{"hostname":"ggaaooppeenngg.github.io","root":"/","images":"/images","scheme":"Mist","darkmode":false,"version":"8.22.0","exturl":false,"sidebar":{"position":"right","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12,"onmobile":false},"hljswrap":true,"copycode":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":false,"lazyload":true,"pangu":false,"comments":{"style":"tabs","active":"giscus","storage":true,"lazyload":false,"nav":null,"activeClass":"giscus"},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"slideDownIn","post_body":"slideDownIn","coll_header":"slideLeftIn","sidebar":"slideUpIn"}},"i18n":{"placeholder":"搜索...","empty":"没有找到任何搜索结果：${query}","hits_time":"找到 ${hits} 个搜索结果（用时 ${time} 毫秒）","hits":"找到 ${hits} 个搜索结果"}}</script><script src="/js/config.js"></script>
+
+    <meta name="description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。">
+<meta property="og:type" content="article">
+<meta property="og:title" content="EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡">
+<meta property="og:url" content="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/exl3-lane-rotation/index.html">
+<meta property="og:site_name" content="ggaaooppeenngg">
+<meta property="og:description" content="EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。">
+<meta property="og:locale" content="zh_CN">
+<meta property="article:published_time" content="2026-12-24T06:30:00.000Z">
+<meta property="article:modified_time" content="2026-12-24T06:15:38.663Z">
+<meta property="article:author" content="ggaaooppeenngg">
+<meta property="article:tag" content="MoE">
+<meta property="article:tag" content="EXL3">
+<meta property="article:tag" content="Hadamard">
+<meta property="article:tag" content="量化">
+<meta property="article:tag" content="推理优化">
+<meta property="article:tag" content="张量并行">
+<meta property="article:tag" content="显存均衡">
+<meta name="twitter:card" content="summary">
+
+
+<link rel="canonical" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/exl3-lane-rotation/">
+
+
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"zh-CN","comments":true,"permalink":"https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/exl3-lane-rotation/","path":"zh-CN/2026/12/24/exl3-lane-rotation/","title":"EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡"}</script>
+
+<script class="next-config" data-name="calendar" type="application/json">""</script>
+<title>EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡 | ggaaooppeenngg</title>
+  
+    <script async src="https://www.googletagmanager.com/gtag/js?id=UA-62096626-1"></script>
+  <script class="next-config" data-name="google_analytics" type="application/json">{"tracking_id":"UA-62096626-1","only_pageview":false,"measure_protocol_api_secret":null}</script>
+  <script src="/js/third-party/analytics/google-analytics.js"></script>
+
+  <script src="/js/third-party/analytics/baidu-analytics.js"></script>
+  <script async src="https://hm.baidu.com/hm.js?bb16c5b1fd3302c18e0015bef11eea42"></script>
+
+
+
+
+
+
+
+  <noscript>
+    <link rel="stylesheet" href="/css/noscript.css">
+  </noscript>
+</head>
+
+<body itemscope itemtype="http://schema.org/WebPage">
+  <div class="headband"></div>
+
+  <main class="main">
+    <div class="column">
+      <header class="header" itemscope itemtype="http://schema.org/WPHeader"><div class="site-brand-container">
+  <div class="site-nav-toggle">
+    <div class="toggle" aria-label="切换导航栏" role="button">
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+        <span class="toggle-line"></span>
+    </div>
+  </div>
+
+  <div class="site-meta">
+
+    <a href="/" class="brand" rel="start">
+      <i class="logo-line"></i>
+      <p class="site-title">ggaaooppeenngg</p>
+      <i class="logo-line"></i>
+    </a>
+      <p class="site-subtitle" itemprop="description">为什么计算机科学是无限的但生命是有限的</p>
+  </div>
+
+  <div class="site-nav-right">
+    <div class="toggle popup-trigger" aria-label="搜索" role="button">
+    </div>
+  </div>
+</div>
+
+
+
+<nav class="site-nav">
+  <ul class="main-menu menu"><li class="menu-item menu-item-home"><a href="/" rel="section"><i class="home fa-fw"></i>首页</a></li><li class="menu-item menu-item-about"><a href="/about/" rel="section"><i class="user fa-fw"></i>关于</a></li><li class="menu-item menu-item-tags"><a href="/tags/" rel="section"><i class="tags fa-fw"></i>标签<span class="badge">223</span></a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="th fa-fw"></i>分类<span class="badge">23</span></a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="archive fa-fw"></i>归档<span class="badge">119</span></a></li>
+  </ul>
+</nav>
+
+
+
+
+</header>
+        
+  
+  <aside class="sidebar">
+
+    <div class="sidebar-inner sidebar-nav-active sidebar-toc-active">
+      <ul class="sidebar-nav">
+        <li class="sidebar-nav-toc">
+          文章目录
+        </li>
+        <li class="sidebar-nav-overview">
+          站点概览
+        </li>
+      </ul>
+
+      <div class="sidebar-panel-container">
+        <!--noindex-->
+        <div class="post-toc-wrap sidebar-panel">
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%88%E8%AF%B4%E7%BB%93%E8%AE%BA"><span class="nav-number">1.</span> <span class="nav-text">先说结论</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#1-2304-%E4%B8%AA%E4%B8%AD%E9%97%B4%E8%BD%A6%E9%81%93"><span class="nav-number">2.</span> <span class="nav-text">1. 2304 个中间车道</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8F%AF%E4%BB%A5%E6%8D%A2%E6%AE%B5"><span class="nav-number">3.</span> <span class="nav-text">2. 为什么可以换段</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E8%BD%AE%E8%BD%AC%EF%BC%9A%E8%B0%81%E5%A4%9A%E6%8B%BF%EF%BC%8C%E6%8C%89%E5%B1%82%E8%BD%AE%E6%8D%A2"><span class="nav-number">4.</span> <span class="nav-text">3. 轮转：谁多拿，按层轮换</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E6%AD%A3%E7%A1%AE%E6%80%A7%EF%BC%9A%E5%8F%AA%E6%98%AF%E6%B1%82%E5%92%8C%E9%A1%BA%E5%BA%8F%E5%8F%98%E4%BA%86"><span class="nav-number">5.</span> <span class="nav-text">4. 正确性：只是求和顺序变了</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E9%80%9F%E5%BA%A6%EF%BC%9A%E5%8D%95%E5%B1%82%E4%B8%8D%E5%8F%98"><span class="nav-number">6.</span> <span class="nav-text">5. 速度：单层不变</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E8%90%BD%E5%88%B0%E4%BB%A3%E7%A0%81"><span class="nav-number">7.</span> <span class="nav-text">6. 落到代码</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E8%A6%81%E7%82%B9"><span class="nav-number">8.</span> <span class="nav-text">7. 要点</span></a></li></ol></div>
+        </div>
+        <!--/noindex-->
+
+        <div class="site-overview-wrap sidebar-panel">
+          <div class="site-author animated" itemprop="author" itemscope itemtype="http://schema.org/Person">
+  <p class="site-author-name" itemprop="name">ggaaooppeenngg</p>
+  <div class="site-description" itemprop="description">为什么计算机科学是无限的但生命是有限的</div>
+</div>
+<div class="site-state-wrap animated">
+  <nav class="site-state">
+      <div class="site-state-item site-state-posts">
+        <a href="/archives/">
+          <span class="site-state-item-count">119</span>
+          <span class="site-state-item-name">日志</span>
+        </a>
+      </div>
+      <div class="site-state-item site-state-categories">
+          <a href="/categories/">
+        <span class="site-state-item-count">23</span>
+        <span class="site-state-item-name">分类</span></a>
+      </div>
+      <div class="site-state-item site-state-tags">
+          <a href="/tags/">
+        <span class="site-state-item-count">223</span>
+        <span class="site-state-item-name">标签</span></a>
+      </div>
+  </nav>
+</div>
+  <div class="links-of-author animated">
+      <span class="links-of-author-item">
+        <a href="https://github.com/ggaaooppeenngg" title="GitHub → https:&#x2F;&#x2F;github.com&#x2F;ggaaooppeenngg" rel="noopener me" target="_blank"><i class="github fa-fw"></i>GitHub</a>
+      </span>
+      <span class="links-of-author-item">
+        <a href="mailto:peng.gao.dut@gmail.com" title="E-Mail → mailto:peng.gao.dut@gmail.com" rel="noopener me" target="_blank"><i class="envelope fa-fw"></i>E-Mail</a>
+      </span>
+  </div>
+
+        </div>
+      </div>
+        <div class="back-to-top animated" role="button" aria-label="返回顶部">
+          <i class="fa fa-arrow-up"></i>
+          <span>0%</span>
+        </div>
+    </div>
+
+    
+  </aside>
+
+
+    </div>
+
+    <div class="main-inner post posts-expand">
+
+
+  
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="zh-CN">
+    <link itemprop="mainEntityOfPage" href="https://ggaaooppeenngg.github.io/zh-CN/2026/12/24/exl3-lane-rotation/">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="ggaaooppeenngg">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="ggaaooppeenngg">
+      <meta itemprop="description" content="为什么计算机科学是无限的但生命是有限的">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content="EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡 | ggaaooppeenngg">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h1 class="post-title" itemprop="name headline">
+          EXL3 分片不均与按层轮转：2304 个中间车道怎么摊到四张卡
+        </h1>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">发表于</span>
+      
+
+      <time title="创建时间：2026-12-24 14:30:00 / 修改时间：14:15:38" itemprop="dateCreated datePublished" datetime="2026-12-24T14:30:00+08:00">2026-12-24</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">分类于</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%8A%80%E6%9C%AF/" itemprop="url" rel="index"><span itemprop="name">技术</span></a>
+        </span>
+    </span>
+
+  
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody"><p>EXL3 量化把每个专家的 2304 个中间车道按 128 道一组做 Hadamard 旋转，一组不能拆。18 组分给 4 张卡只能 5、5、4、4：卡 0、卡 1 每层各多扛 128 道，40 层下来多 7 GiB。处理办法不碰任何乘加，只把“谁拿重的那一段”按层号奇偶轮换。下面说清原理、账目、正确性与落地位置。文中两张示意图都只带一个“下一步”按钮，不自动播放。</p>
+<span id="more"></span>
+<style>
+.post-body > table { display: block; width: 100%; overflow-x: auto; position: relative; }
+.post-body .table-container { overflow-x: auto; position: relative; max-width: 100%; }
+.post-body iframe { border: none; display: block; }
+</style>
+<h2 id="先说结论">先说结论</h2>
+<ul>
+<li><strong>切不平的根子是 128</strong>：每个专家的中间维是 2304 个车道。EXL3 量化按 128 道一组做 Hadamard 旋转，一组必须留在同一张卡上，切口只能落在 128 的整数边界。2304 = 18 组，4 张卡只能分成 5、5、4、4。</li>
+<li><strong>不均的代价</strong>：卡 0、卡 1 每层各多 128 道（比轻卡多 25%）。40 层下来，重卡 35.65 GiB、轻卡 28.61 GiB，差 7 GiB。</li>
+<li><strong>轮转不改算术</strong>：输出是 2304 个车道贡献之和，谁算哪段都可以。把“多拿一组”的资格按层奇偶轮换：偶数层 A B C D，奇数层 C D A B。</li>
+<li><strong>结果</strong>：四张卡各 180 块、23,040 道、32.13 GiB，显存平了；每层仍是 5、5、4、4 且层串行，速度没动。</li>
+<li><strong>改动只有一处</strong>：加载权重时按（卡号，层号）取段，<code>layer_block_split</code> 偶数层偏移 0、奇数层偏移 2（卡 r 拿第 <code>(r + 2) mod 4</code> 个窗口）；参数与缓冲形状跟着变，内核一行不改。</li>
+</ul>
+<h2 id="1-2304-个中间车道">1. 2304 个中间车道</h2>
+<p>每个专家是一个小 MLP：5120 维先投到 2304 个中间车道，再投回 5120 维。2304 / 4 = 576，而 576 / 128 = 4.5——按 128 一组切，4 张卡分不匀。</p>
+<p>切在哪里由 EXL3 的量化格式定。量化时对这 2304 个车道做 Hadamard 旋转，128 个一组一起转。转完的 128 个数相互混合，必须留在同一张卡上，所以切口只能落在组的边界：2304 = 18 组。</p>
+<p>18 组分 4 张卡：5、5、4、4。今天的服务就是这么分的——卡 0、卡 1 每层各拿 5 组（640 道），卡 2、卡 3 各拿 4 组（512 道）。重卡比轻卡多 128 道，多 25%。</p>
+<p>40 层累加：重卡 200 块、25,600 道、35.65 GiB；轻卡 160 块、20,480 道、28.61 GiB。两者差 7 GiB。</p>
+<p>图 1 点“下一步”：18 块怎么分到四个窗口、四张卡怎么拿。</p>
+<iframe src="fig1-split.html" width="100%" height="430" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 1：2304 个中间车道切成 18 块，4 张卡分到 5 / 5 / 4 / 4"></iframe>
+<h2 id="2-为什么可以换段">2. 为什么可以换段</h2>
+<p>每个车道的贡献是独立算出来的。一个专家的输出等于 2304 个车道贡献的<strong>相加</strong>：既然是求和，把 2304 个车道切成几段、让 4 张卡各算一段、再把 4 份部分和加起来（all-reduce），结果与怎么切无关。今天的服务已经这么切了，只是切得一边重一边轻。</p>
+<p>所以“谁拿哪一段”可以动；不能动的只有切口的位置——必须在 128 的组界上。</p>
+<p>把 18 块按顺序切成四个窗口：</p>
+<table>
+<thead>
+<tr>
+<th>窗口</th>
+<th>块</th>
+<th>车道</th>
+<th>宽度</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>0–4</td>
+<td>0–639</td>
+<td>640（重）</td>
+</tr>
+<tr>
+<td>B</td>
+<td>5–9</td>
+<td>640–1279</td>
+<td>640（重）</td>
+</tr>
+<tr>
+<td>C</td>
+<td>10–13</td>
+<td>1280–1791</td>
+<td>512（轻）</td>
+</tr>
+<tr>
+<td>D</td>
+<td>14–17</td>
+<td>1792–2303</td>
+<td>512（轻）</td>
+</tr>
+</tbody>
+</table>
+<h2 id="3-轮转：谁多拿，按层轮换">3. 轮转：谁多拿，按层轮换</h2>
+<p>今天每一层都是卡 0、卡 1 多拿（A、B），卡 2、卡 3 少拿（C、D）。</p>
+<p>轮转只改一件事：多拿的资格按层号奇偶轮换。</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>卡 0</th>
+<th>卡 1</th>
+<th>卡 2</th>
+<th>卡 3</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>今天（每层都这样）</td>
+<td>A</td>
+<td>B</td>
+<td>C</td>
+<td>D</td>
+</tr>
+<tr>
+<td>轮转，偶数层</td>
+<td>A</td>
+<td>B</td>
+<td>C</td>
+<td>D</td>
+</tr>
+<tr>
+<td>轮转，奇数层</td>
+<td>C</td>
+<td>D</td>
+<td>A</td>
+<td>B</td>
+</tr>
+</tbody>
+</table>
+<p>奇数层里，卡 r 拿第 <code>(r + 2) mod 4</code> 个窗口：卡 0 拿 C、卡 1 拿 D、卡 2 拿 A、卡 3 拿 B。每一层里四张卡仍然不重不漏地铺满 0–2303，只是重窗口换了主人。</p>
+<p>40 层算总账（偶 20 层、奇 20 层）：</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>块层数</th>
+<th>车道数</th>
+<th>专家权重</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>卡 0 / 1，今天</td>
+<td>200</td>
+<td>25,600</td>
+<td>35.65 GiB</td>
+</tr>
+<tr>
+<td>卡 2 / 3，今天</td>
+<td>160</td>
+<td>20,480</td>
+<td>28.61 GiB</td>
+</tr>
+<tr>
+<td>四张卡，轮转后</td>
+<td>各 180</td>
+<td>各 23,040</td>
+<td>各 32.13 GiB</td>
+</tr>
+</tbody>
+</table>
+<p>图 2 点“下一步”：每层怎么交替、40 层总账怎么扯平。</p>
+<iframe src="fig2-rotation.html" width="100%" height="520" frameborder="0" style="border:none;display:block;margin:1.2em 0;" loading="lazy" title="图 2：按层奇偶轮转——40 层后四张卡各 180 块"></iframe>
+<h2 id="4-正确性：只是求和顺序变了">4. 正确性：只是求和顺序变了</h2>
+<p>每个车道的贡献独立算出，卡之间换的只是“哪些车道归我算”，最后照样 all-reduce 求和。数学上与今天完全相同。</p>
+<p>唯一变的是四份部分和的组成，浮点加法的舍入顺序跟着变。所以把关靠 GSM8K 与贪心对照，而不是逐位比较。</p>
+<h2 id="5-速度：单层不变">5. 速度：单层不变</h2>
+<p>每一层里仍有两张卡拿 5 块、两张卡拿 4 块，而 40 层是串行执行的：每层都得等拿 5 块的那两张卡算完。所以单层耗时不变。</p>
+<p>40 层加起来，每张卡的总量从 200 / 160 块变成各 180 块——<strong>显存平了，速度没动</strong>。</p>
+<p>要让每层也变快，得让每层每张卡都恰好 4.5 块：把组再切小（had-64），或按专家混着分。那是内核的工作，不在这次改动里。</p>
+<h2 id="6-落到代码">6. 落到代码</h2>
+<p>只有一处：加载权重时按（卡号，层号）决定取哪一段。</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">layer_block_split: 偶数层偏移 0，奇数层偏移 2</span><br><span class="line">卡 r 取第 (r + offset) mod 4 个窗口</span><br></pre></td></tr></table></figure>
+<ul>
+<li>参数形状跟着变；每层的临时缓冲宽度也跟着变。</li>
+<li>内核调用不收宽度参数，从缓冲形状自己读——内核一行不改，包也不用重建。</li>
+<li>第一版（按层奇偶轮转）正在验证：预期四张卡的加载量从 44.62 / 44.62 / 37.27 / 37.27 GiB 变成约 41 / 41 / 41 / 41 GiB；轮转多出的一套 dof 暂存约占 1 GiB。</li>
+</ul>
+<h2 id="7-要点">7. 要点</h2>
+<ol>
+<li><strong>不均的根子是量化格式</strong>：128 道一组的 Hadamard 旋转让切口只能落在组界，18 组除以 4 张卡只能 5、5、4、4。</li>
+<li><strong>轮转只动“谁算哪段”</strong>：求和可交换，数学不变；浮点舍入顺序变，所以用 GSM8K 与贪心把关。</li>
+<li><strong>显存平了，速度没动</strong>：层内仍是 5、5、4、4 且层串行；每层都快需要 4.5 块的切法，那是内核活。</li>
+<li><strong>改动面小</strong>：一个 <code>layer_block_split</code> 偏移，内核与包都不动。</li>
+</ol>
+
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/MoE/" rel="tag"># MoE</a>
+              <a href="/tags/EXL3/" rel="tag"># EXL3</a>
+              <a href="/tags/Hadamard/" rel="tag"># Hadamard</a>
+              <a href="/tags/%E9%87%8F%E5%8C%96/" rel="tag"># 量化</a>
+              <a href="/tags/%E6%8E%A8%E7%90%86%E4%BC%98%E5%8C%96/" rel="tag"># 推理优化</a>
+              <a href="/tags/%E5%BC%A0%E9%87%8F%E5%B9%B6%E8%A1%8C/" rel="tag"># 张量并行</a>
+              <a href="/tags/%E6%98%BE%E5%AD%98%E5%9D%87%E8%A1%A1/" rel="tag"># 显存均衡</a>
+          </div>
+
+        
+
+          <div class="post-nav">
+            <div class="post-nav-item">
+                <a href="/zh-CN/2026/12/21/adaptive-verification-sm120-varlen-indexer/" rel="prev" title="自适应验证与 sm_120 上的变长 indexer——从一次 decode 步到内核调度">
+                  <i class="fa fa-angle-left"></i> 自适应验证与 sm_120 上的变长 indexer——从一次 decode 步到内核调度
+                </a>
+            </div>
+            <div class="post-nav-item">
+            </div>
+          </div>
+    </footer>
+  </article>
+</div>
+
+
+
+
+
+
+    <div class="comments giscus-container"></div>
+</div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+
+  <div class="copyright">
+    &copy; 2014 – 
+    <span itemprop="copyrightYear">2026</span>
+    <span class="with-love">
+      <i class="fa fa-heart"></i>
+    </span>
+    <span class="author" itemprop="copyrightHolder">ggaaooppeenngg</span>
+  </div>
+  <div class="powered-by">由 <a href="https://hexo.io/" rel="noopener" target="_blank">Hexo</a> & <a href="https://theme-next.js.org/mist/" rel="noopener" target="_blank">NexT.Mist</a> 强力驱动
+  </div>
+
+    </div>
+  </footer>
+
+  
+  <div class="toggle sidebar-toggle" role="button">
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+    <span class="toggle-line"></span>
+  </div>
+  <div class="sidebar-dimmer"></div>
+  <div class="reading-progress-bar"></div>
+
+<noscript>
+  <div class="noscript-warning">Theme NexT works best with JavaScript enabled</div>
+</noscript>
+
+
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/animejs/3.2.1/anime.min.js" integrity="sha256-XL2inqUJaslATFnHdJOi9GfQ60on8Wx1C2H8DYiN1xY=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/fancyapps-ui/5.0.31/fancybox/fancybox.umd.js" integrity="sha256-a+H7FYzJv6oU2hfsfDGM2Ohw/cR9v+hPfxHCLdmCrE8=" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/lozad.js/1.16.0/lozad.min.js" integrity="sha256-mOFREFhqmHeQbXpK2lp4nA3qooVgACfh88fpJftLBbc=" crossorigin="anonymous"></script>
+<script src="/js/comments.js"></script><script src="/js/utils.js"></script><script src="/js/sidebar.js"></script><script src="/js/next-boot.js"></script>
+
+  
+
+
+
+  <script src="/js/third-party/fancybox.js"></script>
+
+
+
+  
+
+
+
+
+  
+
+  <script class="next-config" data-name="enableMath" type="application/json">false</script><link rel="stylesheet" href="//cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+
+
+<script>
+(function () {
+  function mountGiscus() {
+    var box = document.querySelector('.giscus-container');
+    if (!box || box.dataset.mounted) return;
+    box.dataset.mounted = '1';
+    var s = document.createElement('script');
+    s.setAttribute('src', "https://giscus.app/client.js");
+    s.setAttribute('data-repo', "ggaaooppeenngg/ggaaooppeenngg.github.io");
+    s.setAttribute('data-repo-id', "MDEwOlJlcG9zaXRvcnkzMzI0MzY4Mw==");
+    s.setAttribute('data-category', "Q&A");
+    s.setAttribute('data-category-id', "DIC_kwDOAftCI84DEmO7");
+    s.setAttribute('data-mapping', "pathname");
+    s.setAttribute('data-strict', "0");
+    s.setAttribute('data-reactions-enabled', "1");
+    s.setAttribute('data-emit-metadata', "0");
+    s.setAttribute('data-input-position', "top");
+    s.setAttribute('data-theme', "preferred_color_scheme");
+    s.setAttribute('data-lang', "zh-CN");
+    s.setAttribute('data-loading', "lazy");
+    s.setAttribute('crossorigin', "anonymous");
+    s.async = true;
+    box.appendChild(s);
+  }
+  if (document.readyState !== 'loading') mountGiscus();
+  else document.addEventListener('DOMContentLoaded', mountGiscus);
+  document.addEventListener('page:loaded', mountGiscus);
+})();
+</script>
+</body>
+</html>

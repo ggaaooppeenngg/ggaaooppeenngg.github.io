@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图 1：2304 个中间车道切成 18 块，4 张卡分到 5 / 5 / 4 / 4</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:transparent}
+  :root{
+    --bg:#f8f6f1; --paper:#ffffff; --ink:#201c16; --ink-2:#57504a; --ink-3:#8b8278;
+    --line:#e3dcd0; --cell:#eee9df;
+    --c0:#0e6b63; --c0w:rgba(14,107,99,.10); --c0s:rgba(14,107,99,.42);
+    --c1:#b0601a; --c1w:rgba(176,96,26,.11); --c1s:rgba(176,96,26,.44);
+    --c2:#5b4b8a; --c2w:rgba(91,75,138,.11); --c2s:rgba(91,75,138,.44);
+    --c3:#2f6f9f; --c3w:rgba(47,111,159,.11); --c3s:rgba(47,111,159,.44);
+    --accent:#0e6b63; --accent-wash:rgba(14,107,99,.09); --accent-soft:rgba(14,107,99,.30);
+    --amber:#b0601a; --amber-wash:rgba(176,96,26,.10);
+    --sans:"PingFang SC","HarmonyOS Sans SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SFMono-Regular",monospace;
+  }
+  body{font-family:var(--sans);font-size:13px;line-height:1.6;color:var(--ink)}
+  .widget{border:1px solid var(--line);border-radius:14px;background:var(--bg);padding:14px;overflow:hidden;cursor:default;-webkit-user-select:none;user-select:none}
+  .cap-top{font-size:11.5px;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:7px 10px;margin-bottom:10px;line-height:1.65}
+  .cap-top code{font-family:var(--mono);font-size:10.5px;background:var(--cell);padding:1px 5px;border-radius:4px;color:var(--accent)}
+  .fx{opacity:.38;transition:opacity .35s}
+  .fx.on{opacity:1}
+
+  @keyframes cellin{from{opacity:.2;transform:scale(.86)}to{opacity:1;transform:none}}
+
+  .barwrap{background:var(--paper);border:1px solid var(--line);border-radius:11px;padding:9px 11px 7px}
+  .barlabel{font-size:10.5px;color:var(--ink-3);margin-bottom:6px}
+  .lanebar{display:grid;grid-template-columns:repeat(18,minmax(0,1fr));gap:2px}
+  .cell{font-family:var(--mono);font-size:9px;text-align:center;padding:5px 0;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink-3)}
+  .cell.wA{background:var(--c0w);border-color:var(--c0s);color:var(--c0);animation:cellin .42s ease both;animation-delay:calc(var(--i)*32ms)}
+  .cell.wB{background:var(--c1w);border-color:var(--c1s);color:var(--c1);animation:cellin .42s ease both;animation-delay:calc(var(--i)*32ms)}
+  .cell.wC{background:var(--c2w);border-color:var(--c2s);color:var(--c2);animation:cellin .42s ease both;animation-delay:calc(var(--i)*32ms)}
+  .cell.wD{background:var(--c3w);border-color:var(--c3s);color:var(--c3);animation:cellin .42s ease both;animation-delay:calc(var(--i)*32ms)}
+  .laneaxis{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;color:var(--ink-3);margin-top:5px}
+
+  .wins{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:9px}
+  .win{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:7px 9px;min-width:0}
+  .win .wh{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;margin-bottom:3px}
+  .wtag{font-family:var(--mono);font-size:10px;width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:0 0 18px}
+  .tA{background:var(--c0w);color:var(--c0);border:1px solid var(--c0s)}
+  .tB{background:var(--c1w);color:var(--c1);border:1px solid var(--c1s)}
+  .tC{background:var(--c2w);color:var(--c2);border:1px solid var(--c2s)}
+  .tD{background:var(--c3w);color:var(--c3);border:1px solid var(--c3s)}
+  .wl{font-family:var(--mono);font-size:9.5px;color:var(--ink-2);line-height:1.55;white-space:normal}
+  .wq{display:inline-block;font-size:9.5px;font-weight:600;margin-top:3px;padding:1px 6px;border-radius:4px}
+  .wq.heavy{background:var(--amber-wash);color:var(--amber)}
+  .wq.light{background:var(--cell);color:var(--ink-2)}
+
+  .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:9px}
+  .card{background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:7px 9px;min-width:0;transition:border-color .3s,box-shadow .3s}
+  .card .ch{display:flex;align-items:center;gap:6px;margin-bottom:3px}
+  .cname{font-weight:600;font-size:12px}
+  .cw{font-family:var(--mono);font-size:9.5px;width:17px;height:17px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-weight:700}
+  .cl{font-family:var(--mono);font-size:9.5px;color:var(--ink-2);line-height:1.55}
+  .card.heavy{border-color:var(--c1s);box-shadow:0 0 0 3px var(--amber-wash)}
+  .card.heavy .cl.delta{color:var(--amber);font-weight:600}
+  .card .cl.delta,.card .cl.tot{opacity:0;transition:opacity .35s}
+  #fig[data-step="2"] .cl.delta,#fig[data-step="3"] .cl.delta{opacity:1}
+  #fig[data-step="3"] .cl.tot{opacity:1}
+  .card.heavy .cl.tot{font-weight:600;color:var(--ink)}
+
+  .capbar{display:flex;align-items:flex-start;gap:10px;margin-top:11px;padding-top:9px;border-top:1px solid var(--line);flex-wrap:wrap}
+  .cap{flex:1;font-size:11.5px;color:var(--ink-2);line-height:1.6;min-height:2.9em}
+  .cap b{color:var(--ink);font-weight:600}
+  .pips{display:flex;gap:5px;padding-top:5px}
+  .pip{width:6px;height:6px;border-radius:50%;background:var(--line)}
+  .pip.on{background:var(--accent)}
+  .controls{display:flex;align-items:center;gap:5px;padding-top:2px;white-space:nowrap}
+  .cbtn{font-family:var(--sans);font-size:10.5px;line-height:1.4;color:var(--ink-2);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:3px 9px;cursor:pointer;min-height:24px;transition:background .15s,border-color .15s,color .15s}
+  .cbtn:hover{background:var(--accent-wash);border-color:var(--accent-soft);color:var(--accent)}
+  .cbtn:active{transform:translateY(1px)}
+  .cbtn.main{min-width:56px;text-align:center;color:var(--accent);border-color:var(--accent-soft)}
+  .cbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+  @media (max-width:600px){
+    .wins,.cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .cell{font-size:8px;padding:4px 0}
+  }
+  @media (prefers-reduced-motion:reduce){ .fx,.cbtn,.card,.cl.delta,.cl.tot{transition:none} .cell.wA,.cell.wB,.cell.wC,.cell.wD{animation:none} }
+</style>
+</head>
+<body>
+<div class="widget" id="fig" data-step="0">
+  <div class="cap-top">专家的中间维是 2304 个车道，按 128 道一块切成 <b>18 块</b>；EXL3 的 Hadamard 旋转以 128 个为一组，切口只能落在块界上。4 张卡分 18 块 → <code>5 / 5 / 4 / 4</code>。</div>
+
+  <div class="barwrap">
+    <div class="barlabel">中间车道 0 – 2303（每格一块，128 道）</div>
+    <div class="lanebar" id="lanebar"></div>
+    <div class="laneaxis"><span>车道 0</span><span>车道 2303</span></div>
+  </div>
+
+  <div class="wins">
+    <div class="win fx" data-w="A">
+      <div class="wh"><span class="wtag tA">A</span>窗口 A</div>
+      <div class="wl">块 0–4 · 5 块</div>
+      <div class="wl">车道 0–639 · 640 道</div>
+      <div class="wq heavy">重</div>
+    </div>
+    <div class="win fx" data-w="B">
+      <div class="wh"><span class="wtag tB">B</span>窗口 B</div>
+      <div class="wl">块 5–9 · 5 块</div>
+      <div class="wl">车道 640–1279 · 640 道</div>
+      <div class="wq heavy">重</div>
+    </div>
+    <div class="win fx" data-w="C">
+      <div class="wh"><span class="wtag tC">C</span>窗口 C</div>
+      <div class="wl">块 10–13 · 4 块</div>
+      <div class="wl">车道 1280–1791 · 512 道</div>
+      <div class="wq light">轻</div>
+    </div>
+    <div class="win fx" data-w="D">
+      <div class="wh"><span class="wtag tD">D</span>窗口 D</div>
+      <div class="wl">块 14–17 · 4 块</div>
+      <div class="wl">车道 1792–2303 · 512 道</div>
+      <div class="wq light">轻</div>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card fx" data-c="0">
+      <div class="ch"><span class="cname">卡 0</span><span class="cw tA">A</span></div>
+      <div class="cl">5 块 · 640 道</div>
+      <div class="cl delta">多 128 道 · +25%</div>
+      <div class="cl tot">40 层：200 块 · 35.65 GiB</div>
+    </div>
+    <div class="card fx" data-c="1">
+      <div class="ch"><span class="cname">卡 1</span><span class="cw tB">B</span></div>
+      <div class="cl">5 块 · 640 道</div>
+      <div class="cl delta">多 128 道 · +25%</div>
+      <div class="cl tot">40 层：200 块 · 35.65 GiB</div>
+    </div>
+    <div class="card fx" data-c="2">
+      <div class="ch"><span class="cname">卡 2</span><span class="cw tC">C</span></div>
+      <div class="cl">4 块 · 512 道</div>
+      <div class="cl delta">轻卡</div>
+      <div class="cl tot">40 层：160 块 · 28.61 GiB</div>
+    </div>
+    <div class="card fx" data-c="3">
+      <div class="ch"><span class="cname">卡 3</span><span class="cw tD">D</span></div>
+      <div class="cl">4 块 · 512 道</div>
+      <div class="cl delta">轻卡</div>
+      <div class="cl tot">40 层：160 块 · 28.61 GiB</div>
+    </div>
+  </div>
+
+  <div class="capbar">
+    <div class="cap" id="cap"></div>
+    <div class="pips" id="pips"></div>
+    <div class="controls" role="group" aria-label="动画控制">
+      <button type="button" class="cbtn main" data-act="next" aria-label="下一步">下一步 ›</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+  var root=document.getElementById('fig');
+  var bar=document.getElementById('lanebar');
+  var cells=[];
+  for(var i=0;i<18;i++){
+    var c=document.createElement('div');
+    c.className='cell'; c.textContent=i; c.style.setProperty('--i', i);
+    bar.appendChild(c); cells.push(c);
+  }
+  function winOf(i){ if(i<=4) return 'A'; if(i<=9) return 'B'; if(i<=13) return 'C'; return 'D'; }
+
+  var winEls=[].slice.call(document.querySelectorAll('.win'));
+  var cardEls=[].slice.call(document.querySelectorAll('.card'));
+  var caps=[
+    '<b>切成 18 块</b>　2304 个中间车道按 128 道一块切开，共 18 块。EXL3 的 Hadamard 旋转以 128 个为一组，组内相互混合，必须留在同一张卡上。',
+    '<b>四张卡分 18 块</b>　只能分成 5、5、4、4：窗口 A（块 0–4，640 道）、B（块 5–9，640 道）、C（块 10–13，512 道）、D（块 14–17，512 道）。',
+    '<b>今天的固定分法</b>　卡 0 拿 A、卡 1 拿 B，两张重卡每层各多 128 道（比轻卡多 25%）；卡 2 拿 C、卡 3 拿 D。',
+    '<b>40 层的账</b>　每层都这样分：卡 0/1 各 200 块、25,600 道、35.65 GiB；卡 2/3 各 160 块、20,480 道、28.61 GiB。差 7 GiB。'
+  ];
+  var capEl=document.getElementById('cap'), pipsEl=document.getElementById('pips');
+  caps.forEach(function(){ var p=document.createElement('span'); p.className='pip'; pipsEl.appendChild(p); });
+  var pips=[].slice.call(pipsEl.children);
+
+  var state=0;
+  function show(k){
+    state=(k+caps.length)%caps.length;
+    root.setAttribute('data-step', state);
+    capEl.innerHTML=caps[state];
+    pips.forEach(function(p,j){ p.className='pip'+(j===state?' on':''); });
+    cells.forEach(function(c,i){ c.className='cell'+(state>=1?' w'+winOf(i):''); });
+    winEls.forEach(function(w){ w.classList.toggle('on', state>=1); });
+    cardEls.forEach(function(cd,i){
+      cd.classList.toggle('on', state>=2);
+      cd.classList.toggle('heavy', i<2 && state>=2);
+    });
+  }
+  var btnNext=root.querySelector('[data-act="next"]');
+  function advance(){
+    show(state+1);
+    btnNext.textContent = (state===caps.length-1) ? '回到开头 ↺' : '下一步 ›';
+  }
+  btnNext.addEventListener('click', advance);
+  show(0);
+})();
+(function () {
+  var last = 0;
+  function fit() {
+    var h = Math.ceil(document.body.getBoundingClientRect().height);
+    if (Math.abs(h - last) > 1 && window.frameElement) {
+      try { window.frameElement.style.height = h + 'px'; last = h; } catch (e) {}
+    }
+  }
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
+  window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
+  fit();
+})();
+</script>
+</body>
+</html>
