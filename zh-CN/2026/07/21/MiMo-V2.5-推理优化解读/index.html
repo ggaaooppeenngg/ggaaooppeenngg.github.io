@@ -29,7 +29,7 @@
 <meta property="og:description" content="小米 MiMo 团队的《Full-Pipeline Inference Optimization for MiMo-V2.5 Series》（arXiv:2607.13095）核心论点很直白：Hybrid SWA 理论上能把 KVCache 和 attention 计算量压到 Full Attention 的 1&#x2F;7，但如果 KVCache 系统不跟着改造，实际反而会变慢。 本文不写综述，重点拆解">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-07-21T13:19:00.000Z">
-<meta property="article:modified_time" content="2026-09-03T15:47:57.288Z">
+<meta property="article:modified_time" content="2026-12-24T09:54:45.448Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="LLM">
 <meta property="article:tag" content="Inference">
@@ -222,7 +222,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-09-03 23:47:57" itemprop="dateModified" datetime="2026-09-03T23:47:57+08:00">2026-09-03</time>
+      <time title="修改时间：2026-12-24 17:54:45" itemprop="dateModified" datetime="2026-12-24T17:54:45+08:00">2026-12-24</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -434,7 +434,7 @@
 <p><strong>MTP (Multi-Token Prediction)</strong> = 多 token 预测。MiMo-V2.5 系列<strong>原生支持 3 层 MTP</strong>：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">主模型: 预测第 t+1 个 token</span><br><span class="line">MTP Layer 1: 同时预测第 t+2 个 token</span><br><span class="line">MTP Layer 2: 同时预测第 t+3 个 token  </span><br><span class="line">MTP Layer 3: 同时预测第 t+4 个 token</span><br></pre></td></tr></table></figure>
 <p><strong>核心思想</strong>：一次 forward 出 4 个 token，然后<strong>主模型验证</strong>，接受的部分直接输出。理想情况下 decode 速度接近 4×。</p>
-<p><strong>关键前提</strong>：MTP 层本身有参数、有 KV cache，需要**跟着上下文一起「预热」**才能预测准。</p>
+<p><strong>关键前提</strong>：MTP 层本身有参数、有 KV cache，需要 <strong>跟着上下文一起「预热」</strong> 才能预测准。</p>
 <h3 id="原始问题：Prefill-不跑-MTP-的后果">原始问题：Prefill 不跑 MTP 的后果</h3>
 <p><strong>默认实现</strong>：Prefill 阶段只跑主模型，跳过 MTP 层。</p>
 <p><strong>问题</strong>：MTP 层需要看历史 context 才能预测。如果 prefill 跳过 MTP：</p>
@@ -518,7 +518,7 @@
 <li><strong>架构红利不会自动兑现</strong>，工程系统必须跟着架构一起改造</li>
 <li><strong>Hybrid SWA 的价值在多用户共享场景</strong>，但需要专门的缓存策略才能兑现</li>
 <li><strong>推理系统的 pipeline 各阶段不是孤立的</strong>，跨阶段依赖的组件需要协同优化</li>
-<li>**系统级坑（numa_balancing、THP、CPU governor）**对已经手动优化过的高性能场景是纯干扰，该关就关</li>
+<li><strong>系统级坑（numa_balancing、THP、CPU governor）</strong> 对已经手动优化过的高性能场景是纯干扰，该关就关</li>
 </ul>
 <hr>
 <p><strong>参考</strong>：</p>
