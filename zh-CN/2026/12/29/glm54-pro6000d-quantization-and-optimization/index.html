@@ -29,7 +29,7 @@
 <meta property="og:description" content="GLM-5.4 是 754B 参数的 MoE 模型，官方只发布了 FP8 权重（780 GB）。要在一台 4×RTX 6000D（每卡 83.65 GiB）上服务它，先得回答“装不装得下”，然后才是“跑得快不快”。本文记录这项工作：用 EXL3 做出一个 2.22 bpw 的量化包并过质量门；把它移植进 vLLM-Moet，再分解码、KV、预填三路做优化。">
 <meta property="og:locale" content="zh_CN">
 <meta property="article:published_time" content="2026-12-29T10:30:00.000Z">
-<meta property="article:modified_time" content="2026-12-30T02:04:51.788Z">
+<meta property="article:modified_time" content="2026-12-30T03:19:30.583Z">
 <meta property="article:author" content="ggaaooppeenngg">
 <meta property="article:tag" content="vLLM">
 <meta property="article:tag" content="MoE">
@@ -226,7 +226,7 @@
         <i class="far fa-calendar-check"></i>
       </span>
       <span class="post-meta-item-text">更新于</span>
-      <time title="修改时间：2026-12-30 10:04:51" itemprop="dateModified" datetime="2026-12-30T10:04:51+08:00">2026-12-30</time>
+      <time title="修改时间：2026-12-30 11:19:30" itemprop="dateModified" datetime="2026-12-30T11:19:30+08:00">2026-12-30</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -759,7 +759,7 @@
 </table>
 <p>FP4 KV 与 FP4 indexer 都在 util 0.95 下量。一步里注意力的内核时间从 2.9 ms 降到 1.7 ms；由于注意力只占一步的 5–8%，整体步时只降 4.5%。FP4 也让 prefill 的稀疏注意力直接读 FP4（每槽 5.9 GB，已接近 HBM 下界）。</p>
 <p>一个测量上的教训：早先记录的“85k 解码 −5.9%”是噪声。decode 样本只有 32 个 token 时，MTP 接受率一抖就是 ±5%；按 <code>/metrics</code> 的投机解码计数把吞吐拆成步时乘每步 token 数之后，实际是步时 −4.5%。交错的 quick bench 几何均值 +7.6%，但这个台架场景级的隔天抖动有 ±14–20%，不能拿来下结论。</p>
-<p>限制：util 0.96 时 KV 能到 477k，但 85k prefill 会 OOM；没跑 GPQA 与 std c64；服务缺省仍是 FP8。</p>
+<p>限制：util 0.96 时 KV 能到 477k，但 85k prefill 会 OOM；没跑 GPQA 与 agentx c64；服务缺省仍是 FP8。</p>
 <h2 id="6-冷-prefill：从-155-s-到-32-s">6. 冷 prefill：从 155 s 到 32 s</h2>
 <h3 id="6-1-时间去哪了">6.1 时间去哪了</h3>
 <p>16k 冷 prefill 一次，内核时间 8.33 s（墙钟 8.55 s），这是后两轮优化之前的基线：</p>
@@ -960,7 +960,7 @@
 <li><strong>先算显存账再选路线。</strong> 754B 的模型在 4 张 83.65 GiB 的卡上只有 2-bit 级一种选择，这一步算清了，后面的“为什么不用现成包”就不用再讨论。</li>
 <li><strong>孪生模型验证不了真模型特有的格式问题。</strong> 1×32 的 uint8 缩放网格只有真模型才有。转换失败的根因也不在报错的那一层：先看落盘的隐藏状态，再逐层插探针。</li>
 <li><strong>端口慢，先看基础设施。</strong> 移植初版单流 5.4 tok/s，瓶颈不是内核，而是没有 CUDA graph、没开投机解码。投机解码、CUDA graph 加一个有效长度的修复，合起来带来 18 倍。</li>
-<li><strong>目标要先过下界。</strong> 85k 冷 prefill 10 s 的目标，在动手前用 all-reduce 和 MoE 的下界就能否掉；std c64 用 KV 容量和在飞 token 一比就能否掉。省下的是几天的窗口。</li>
+<li><strong>目标要先过下界。</strong> 85k 冷 prefill 10 s 的目标，在动手前用 all-reduce 和 MoE 的下界就能否掉；agentx c64 用 KV 容量和在飞 token 一比就能否掉。省下的是几天的窗口。</li>
 <li><strong>低精度 prefill 的瓶颈在权重准备，不在 GEMM。</strong> 分组 FP8 的 GEMM 快 4 倍，但第一版整层只快 9%，因为现场重构权重花了六成时间。把量化融进重构内核才兑现。</li>
 <li><strong>KV、预填工作区和低精度缓冲是同一块显存。</strong> FP4 省出来的 KV，被 FP8 MoE 的缓冲拿回去一部分。每项优化都要报 KV 代价。</li>
 <li><strong>测量会骗人。</strong> 32 token 的 decode 样本里 MTP 接受率一抖就是 ±5%；quick bench 场景级的隔天抖动 ±14–20%；ctypes 逐次发射的台架在小规模下是 CPU 发射限（约 20 µs 的假地板），要用 CUDA graph 回放计时；长 prompt 首跑含图捕获，quick bench 里的 0.21 s 其实是前缀命中，冷跑是 6.74 s。判解码要看 <code>/metrics</code> 的步时和 trace 里的内核时间。</li>
@@ -992,7 +992,7 @@
 <td>没有正式精度的基线；非路由权重提到 8-bit（约 +8 GB）没试</td>
 </tr>
 <tr>
-<td>std c64</td>
+<td>agentx c64</td>
 <td>不可行</td>
 <td>要更多显存（更多卡）或主机 KV 分层加高命中</td>
 </tr>
